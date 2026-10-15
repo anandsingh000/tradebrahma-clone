@@ -88,11 +88,14 @@ render.yaml
 5. Add a custom domain in Render when the service is healthy, then point its DNS
    record at the hostname Render provides.
 
-The Blueprint provisions a small persistent disk for the existing local paper
-ledger and sets the public-data adapter to `https://tradebrahma.in`. For a
-production domain, replace the wildcard `ALLOWED_HOSTS` and `ALLOWED_ORIGINS`
-values in Render with the exact host/origin once the domain is known, for
-example `clone.example.com` and `https://clone.example.com`.
+The Blueprint uses Render's **free** web plan and sets the public-data adapter
+to `https://tradebrahma.in`, so it should not require payment information. The
+free filesystem is ephemeral: the existing local paper ledger can reset when
+Render replaces or restarts the instance. For persistent paper notes/orders,
+switch back to a paid plan with a mounted disk later. For a production domain,
+replace the wildcard `ALLOWED_HOSTS` and `ALLOWED_ORIGINS` values in Render
+with the exact host/origin once the domain is known, for example
+`clone.example.com` and `https://clone.example.com`.
 
 ### Any Docker host
 

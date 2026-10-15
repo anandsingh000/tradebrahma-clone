@@ -2,7 +2,7 @@ services:
   - type: web
     name: tradebrahma-clone
     runtime: docker
-    plan: starter
+    plan: free
     autoDeploy: true
     healthCheckPath: /healthz
     envVars:
@@ -13,8 +13,4 @@ services:
       - key: TRADEBRAHMA_UPSTREAM_BASE
         value: https://tradebrahma.in
       - key: TERMINAL_DB_PATH
-        value: /data/terminal.sqlite3
-    disk:
-      name: terminal-data
-      mountPath: /data
-      sizeGB: 1
+        value: /tmp/terminal.sqlite3
