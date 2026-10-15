@@ -135,7 +135,7 @@ function buildData(options: OptionsPayload, search: SearchPayload, messagesPaylo
     // Public metadata and announcement endpoints are not a live quote stream.
     isLive: false,
     lastUpdated: new Date().toISOString(),
-    marketLabel: 'TradeBrahma public metadata · read-only',
+    marketLabel: 'Testing mode · TradeBrahma public metadata',
     kpis: [
       { id: 'universes', label: 'Scanner universes', value: universes || '—', delta: 'PUBLIC', caption: `${publicUniverseSize.toLocaleString('en-IN')} instruments listed`, tone: 'accent' },
       { id: 'messages', label: 'Public messages', value: mappedMessages.messages.length || '—', delta: 'UPSTREAM', caption: 'Published announcements only', tone: 'neutral' },
