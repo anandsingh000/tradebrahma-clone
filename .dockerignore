@@ -1,0 +1,17 @@
+.git
+.gitignore
+.env
+.env.*
+__pycache__
+*.py[cod]
+*.sqlite3
+*.db
+frontend/node_modules
+frontend/dist
+frontend/.vite
+android/.gradle
+android/build
+android/app/build
+tests/__pycache__
+docs
+README.md

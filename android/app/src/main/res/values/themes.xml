@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.MojoChain" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">@color/mojo_background</item>
+        <item name="android:navigationBarColor">@color/mojo_background</item>
+        <item name="android:colorAccent">@color/mojo_cyan</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

@@ -1,0 +1,162 @@
+# Bharat Terminal / MojoChain
+
+Professional Indian market research and paper-trading terminal for NSE/BSE
+instruments. It combines online read-only quotes through the user's broker API,
+source-first option-chain workflows, persisted research notes, local paper
+execution, and an MCP-ready read/write tool boundary without sending live
+orders.
+
+This release is intentionally **live-data honest**: it does not generate
+synthetic prices and it does not claim a broker is connected without credentials
+and an implemented adapter. Paper orders are filled only from an explicitly
+imported snapshot and are never routed to a broker.
+
+## Browser preview on Windows
+
+```powershell
+cd "$HOME\omnirush.ai\indian-market-terminal"
+cd frontend
+npm install
+npm run build
+cd ..
+py backend\main.py
+```
+
+Open <http://127.0.0.1:8797>.
+
+## Current scope
+
+- Mobile-friendly **MojoChain** option panel with `Monthly Option Chain` and `PE-CE Difference` tabs.
+- CSV/JSON import is validated by the backend and stored in local SQLite with a content hash, source name, source time, import time, and provenance. Required fields are `strike`, `ce_oi`, and `pe_oi`; the app calculates `PE − CE = PE OI − CE OI` and keeps missing optional values unavailable.
+- Paper Lab supports deterministic BUY/SELL fills against a selected imported option snapshot, persisted cash, positions, realized P&L, order history, and idempotency keys. Short selling is disabled until contract rules and risk controls are implemented.
+- Research Book stores bounded source-linked notes for later analyst and AI/MCP workflows.
+- Online Data / API Configuration restores session-only Upstox, Angel One SmartAPI and DhanHQ credentials, real quote tests, and optional Upstox OAuth. Shoonya remains visible as a reserved provider but is not called until its adapter is verified.
+- Online Paper Trading refreshes the connected provider quote and fills local equity paper orders from the observed online price. It never calls a broker order endpoint.
+- `/api/tools` publishes a versioned, transport-neutral tool catalog. Read tools can be exposed to MCP later; `submit_paper_order` is explicitly write-classified and confirmation-gated.
+- A native Android project lives in `android/`; its debug APK is produced at `android/app/build/outputs/apk/debug/app-debug.apk` after `assembleDebug`.
+- The original dark trading-terminal workspace remains available through the panel library.
+- Common normalized models and deterministic trade-side classification helpers.
+- Broker capability matrix for Upstox, Angel One SmartAPI and Shoonya, with unknowns marked for verification instead of guessed support.
+- No automatic or live order execution.
+
+## Data-source boundary
+
+StockMojo's published terms restrict scraping and programmatic data extraction, so
+neither the browser preview nor Android app automates StockMojo requests. Use a
+licensed broker/market-data export or another source you are authorised to use.
+The app does not infer which expiry is monthly; verify the expiry label from the
+source before using the view.
+
+## TradeBrahma-inspired clone
+
+The default browser entry now renders a clean-room, TradeBrahma-inspired dashboard
+for local product exploration. It is not the original site's source code and it
+does not bypass authentication or proxy private data. The dashboard uses a small
+read-only adapter for the upstream public resources that were observed during the
+reverse-engineering review:
+
+- `/api/clone/ema/options` — scanner configuration and public universe metadata;
+- `/api/clone/ema/search?q=...` — public instrument metadata search;
+- `/api/clone/messages` — public published messages.
+
+The adapter defaults to `https://tradebrahma.in` and can be pointed at an
+authorised compatible origin with `TRADEBRAHMA_UPSTREAM_BASE`. It forwards no
+authorization or cookie headers, follows no redirects, bounds query/response
+sizes, and deliberately does not implement private signals, subscription,
+validation, account, or scanner-execution endpoints. The UI labels itself as a
+local clone and does not fabricate prices or quote charts. Use `?mode=terminal`
+to open the previous Bharat Terminal / Paper Lab shell.
+
+Run it with the normal commands above, then open <http://127.0.0.1:8797>.
+
+## Put the clone online
+
+The repository includes a production container and a Render Blueprint:
+
+```text
+Dockerfile
+render.yaml
+.dockerignore
+```
+
+### Render (recommended default)
+
+1. Push this project to a Git provider.
+2. In Render, choose **New → Blueprint** and select the repository.
+3. Review the service named `tradebrahma-clone`, then deploy it.
+4. Render uses `/healthz` for health checks and supplies the public `PORT`.
+5. Add a custom domain in Render when the service is healthy, then point its DNS
+   record at the hostname Render provides.
+
+The Blueprint provisions a small persistent disk for the existing local paper
+ledger and sets the public-data adapter to `https://tradebrahma.in`. For a
+production domain, replace the wildcard `ALLOWED_HOSTS` and `ALLOWED_ORIGINS`
+values in Render with the exact host/origin once the domain is known, for
+example `clone.example.com` and `https://clone.example.com`.
+
+### Any Docker host
+
+```powershell
+docker build -t tradebrahma-clone .
+docker run --rm -p 8797:8797 `
+  -e ALLOWED_HOSTS=localhost `
+  -e ALLOWED_ORIGINS=http://localhost:8797 `
+  tradebrahma-clone
+```
+
+Set `TERMINAL_DB_PATH` to a mounted volume path if paper notes/orders should
+survive container replacement. Do not put broker credentials or private tokens
+in the image or frontend environment variables.
+
+See [`android/README.md`](android/README.md) for the import shape and Android
+Studio instructions.
+
+## Broker integration boundary
+
+Credentials belong in environment variables or secure local storage. The current
+UI sends them only to the local backend for the session; it clears the form after
+the request and the backend never returns or persists them. Never place keys in
+frontend code or commit `.env` files.
+
+### Online quote setup
+
+1. Open **Settings → Online Data / API Configuration**.
+2. Select your provider.
+3. Enter the current access token/JWT and official instrument identity.
+4. Click **Connect / test online quote**.
+5. Open **Online Paper Trading**. Quotes refresh every 15 seconds and an order
+   is filled only at the latest observed quote.
+
+Supported read-only quote paths:
+
+- Upstox: daily access token + official instrument key, plus localhost OAuth flow.
+- Angel One SmartAPI: JWT, API key, client code, exchange, and official symbol token.
+- DhanHQ: access token, client ID, exchange segment, and numeric security ID.
+
+The paper account starts with ₹2,50,000 virtual cash. Short selling is disabled,
+fees/slippage are zero/not supplied in this release, and every online fill stores
+provider, instrument, received time, and quote ID. No live order API is called.
+
+The architecture intentionally separates:
+
+```text
+licensed/user snapshot -> SQLite provenance store -> research + paper services
+                                             \-> HTTP/MCP read tools
+verified broker adapter ---------------------> future live read-only feed
+```
+
+Jugaad-Data, Tapetide, OpenBB, and broker APIs are integration choices, not
+silently embedded credentials or unverified live feeds. An adapter must declare
+its source, freshness, licensing boundary, and failure mode before it can feed
+the terminal.
+
+See [`docs/architecture.md`](docs/architecture.md) for the CTO-level design
+and the next integration gates.
+
+## Checks
+
+```powershell
+py -m unittest discover -s tests -v
+```
+
+The included tests cover normalization, derived aggressor classification, delta aggregation, candle formation, depth imbalance, snapshot validation and persistence, paper fills, idempotency, research provenance, API guards, and the static production shell without pretending that fixture values are live market data.
