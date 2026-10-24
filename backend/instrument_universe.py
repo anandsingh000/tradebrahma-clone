@@ -80,6 +80,11 @@ def _is_equity(item: dict, exchange: str) -> bool:
     allowed = NSE_EQUITY_TYPES if exchange == "NSE" else BSE_EQUITY_TYPES
     if instrument_type not in allowed:
         return False
+    # Indian mutual-fund ISINs use the INF prefix; they are not company
+    # equity listings even when the exchange master places them in BSE_EQ.
+    isin = str(item.get("isin") or "").upper()
+    if isin.startswith("INF"):
+        return False
     name = str(item.get("name") or "").upper()
     return not any(marker in name for marker in NON_STOCK_NAME_MARKERS)
 

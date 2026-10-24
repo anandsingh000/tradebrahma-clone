@@ -49,6 +49,20 @@ class InstrumentUniverseTests(unittest.TestCase):
         self.assertEqual([row["symbol"] for row in filter_universe(rows, "alpha")], ["AAA"])
         self.assertEqual([row["symbol"] for row in filter_universe(rows, exchange="BSE")], ["BBB"])
 
+    def test_excludes_mutual_fund_isins_from_stock_universe(self):
+        rows = build_universe(
+            [],
+            [{
+                "segment": "BSE_EQ",
+                "instrument_type": "B",
+                "trading_symbol": "FUND1",
+                "name": "Listed Fund",
+                "isin": "INF000000001",
+                "instrument_key": "BSE_EQ|INF000000001",
+            }],
+        )
+        self.assertEqual(rows, [])
+
 
 if __name__ == "__main__":
     unittest.main()
