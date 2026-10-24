@@ -23,6 +23,7 @@ try:
     from .fundamentals import unavailable_fundamentals
     from .instrument_universe import filter_instruments, filter_universe, load_all_instruments, load_universe, search_universe
     from .research_engine import find_research_stock, load_research_universe, research_stocks, research_snapshot
+    from .research_agents import public_status as research_agents_status, run_scan_now, start_scan
     from .stock_analyzer import load_stock_analysis
     from .moneymind import MARKET_INDEX_LABELS, apply_live_market_quotes, apply_live_quotes, dashboard_snapshot, market_snapshot, search as moneymind_search, stock as moneymind_stock, stocks as moneymind_stocks, universe_symbols
     from .upstox_analytics import UpstoxAnalyticsData
@@ -38,6 +39,7 @@ except ImportError:  # ``py backend/main.py`` from the project root
     from backend.fundamentals import unavailable_fundamentals
     from backend.instrument_universe import filter_instruments, filter_universe, load_all_instruments, load_universe, search_universe
     from backend.research_engine import find_research_stock, load_research_universe, research_stocks, research_snapshot
+    from backend.research_agents import public_status as research_agents_status, run_scan_now, start_scan
     from backend.stock_analyzer import load_stock_analysis
     from backend.moneymind import MARKET_INDEX_LABELS, apply_live_market_quotes, apply_live_quotes, dashboard_snapshot, market_snapshot, search as moneymind_search, stock as moneymind_stock, stocks as moneymind_stocks, universe_symbols
     from backend.upstox_analytics import UpstoxAnalyticsData
@@ -214,7 +216,7 @@ async def api_tools():
 @app.get("/healthz")
 async def healthz():
     """Lightweight platform health check; it does not call the upstream site."""
-    return {"status": "ok", "service": "tradebrahma-clone"}
+    return {"status": "ok", "service": "sab-ka-saath-sab-ka-vikas"}
 
 
 @app.get("/api/online/state")
@@ -551,8 +553,20 @@ async def api_moneymind_research_search(q: str = Query("", min_length=2, max_len
     }
 
 
+@app.get("/api/moneymind/agents/status")
+async def api_moneymind_agents_status():
+    return research_agents_status()
+
+
+@app.post("/api/moneymind/agents/scan")
+async def api_moneymind_agents_scan(force: bool = Query(False)):
+    return await start_scan(force=force)
+
+
 @app.get("/api/moneymind/research/stocks/{symbol}")
-async def api_moneymind_research_stock(symbol: str):
+async def api_moneymind_research_stock(symbol: str, fresh: bool = Query(False)):
+    if fresh:
+        await run_scan_now(force=True)
     try:
         universe = await load_research_universe()
     except Exception as exc:

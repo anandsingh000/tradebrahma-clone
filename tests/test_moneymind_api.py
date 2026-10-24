@@ -164,6 +164,57 @@ class MoneyMindApiTests(unittest.TestCase):
         self.assertEqual(payload["analysis"]["financials"]["annual"][0]["revenue"], 1000)
         self.assertEqual(payload["analysis"]["news"]["items"], [])
 
+    def test_research_agents_publish_scan_receipts(self):
+        receipt = {
+            "runId": "run-1",
+            "status": "RUNNING",
+            "universeCount": 5465,
+            "updatedRows": 5465,
+            "message": "Scanning",
+            "agents": [{"id": "universe", "status": "QUEUED"}],
+        }
+        with patch("backend.main.research_agents_status", return_value=receipt), patch("backend.main.start_scan", new=AsyncMock(return_value=receipt)):
+            status = self.client.get("/api/moneymind/agents/status", headers=self.headers)
+            scan = self.client.post("/api/moneymind/agents/scan", headers=self.headers)
+        self.assertEqual(status.status_code, 200)
+        self.assertEqual(scan.status_code, 200)
+        self.assertEqual(scan.json()["universeCount"], 5465)
+
+    def test_fresh_stock_detail_runs_a_coordinated_scan_before_lookup(self):
+        stock = {
+            "symbol": "TCS",
+            "name": "Tata Consultancy Services",
+            "sector": "Technology",
+            "industry": "Software",
+            "marketCap": "Large",
+            "score": 80,
+            "signal": "BUY",
+            "price": 3500,
+            "change": 1.2,
+            "pe": 25,
+            "forwardPe": None,
+            "eps": 140,
+            "roe": 40,
+            "revenueGrowth": 12,
+            "earningsGrowth": 10,
+            "rsi": 60,
+            "adx": 30,
+            "volume": 1.5,
+            "trend": "Uptrend",
+            "strategies": ["quality"],
+            "stopLoss": None,
+            "target": None,
+            "high52": 3800,
+            "low52": 2800,
+            "fundamentals": {"status": "VERIFIED", "metrics": {}, "unit": "INR crore"},
+        }
+        analysis = {"symbol": "TCS", "technical": {"status": "PARTIAL", "indicators": [], "movingAverages": [], "strategies": [], "history": []}, "financials": {"status": "VERIFIED", "annual": [], "quarterly": [], "metrics": {}}, "news": {"status": "VERIFIED", "items": []}}
+        with patch("backend.main.run_scan_now", new=AsyncMock(return_value={"status": "COMPLETED"})) as refresh, patch("backend.main.load_research_universe", return_value=[stock]), patch("backend.main.find_research_stock", return_value=stock), patch("backend.main.load_stock_analysis", new=AsyncMock(return_value=analysis)):
+            response = self.client.get("/api/moneymind/research/stocks/TCS?fresh=true", headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        refresh.assert_awaited_once_with(force=True)
+        self.assertEqual(response.json()["analysis"]["technical"]["status"], "PARTIAL")
+
     def test_research_horizon_views_use_distinct_rules_and_ordering(self):
         rows = [
             {

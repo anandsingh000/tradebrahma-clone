@@ -106,4 +106,9 @@ function App() {
 }
 
 const legacyTerminal = new URLSearchParams(window.location.search).get('mode') === 'terminal';
+document.title = 'Sab Ka Saath Sab Ka Vikas · Indian Market Research';
+const canonical = document.createElement('link');
+canonical.rel = 'canonical';
+canonical.href = window.location.origin + window.location.pathname;
+document.head.appendChild(canonical);
 createRoot(document.getElementById('root')!).render(legacyTerminal ? <App /> : <MoneyMindCloneApp />);

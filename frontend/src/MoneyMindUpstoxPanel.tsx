@@ -26,7 +26,7 @@ export default function MoneyMindUpstoxPanel({ onStateChange }: { onStateChange?
       const response = await connectMoneyMindUpstox(token.trim());
       setState(response.state);
       setToken('');
-      setNotice('Connected. Live prices and index quotes are now enabled in MoneyMind.');
+       setNotice('Connected. Live prices and index quotes are now enabled in Sab Ka Saath Sab Ka Vikas.');
       onStateChange?.();
     } catch (cause) {
       setNotice(cause instanceof Error ? cause.message : 'Upstox connection failed.');

@@ -19,7 +19,7 @@ class ApiTests(unittest.TestCase):
     def test_health_check_does_not_require_upstream_access(self):
         response = self.client.get("/healthz", headers={"host": "127.0.0.1:8797"})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"status": "ok", "service": "tradebrahma-clone"})
+        self.assertEqual(response.json(), {"status": "ok", "service": "sab-ka-saath-sab-ka-vikas"})
 
     def test_mutations_require_local_write_capability(self):
         payload = {"sourceName": "blocked.csv", "content": "strike,ce_oi,pe_oi\n25000,1,2\n"}

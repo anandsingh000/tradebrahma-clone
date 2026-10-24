@@ -1,4 +1,4 @@
-# Bharat Terminal / MojoChain
+# Sab Ka Saath Sab Ka Vikas / Bharat Terminal
 
 Professional Indian market research and paper-trading terminal for NSE/BSE
 instruments. It combines online read-only quotes through the user's broker API,
@@ -47,13 +47,12 @@ licensed broker/market-data export or another source you are authorised to use.
 The app does not infer which expiry is monthly; verify the expiry label from the
 source before using the view.
 
-## TradeBrahma-inspired clone
+## Sab Ka Saath Sab Ka Vikas research workspace
 
-The default browser entry now renders a clean-room, TradeBrahma-inspired dashboard
-for local product exploration. It is not the original site's source code and it
-does not bypass authentication or proxy private data. The dashboard uses a small
-read-only adapter for the upstream public resources that were observed during the
-reverse-engineering review:
+The default browser entry now renders the Sab Ka Saath Sab Ka Vikas research
+workspace. It uses public, read-only research data and does not bypass
+authentication or proxy private data. The legacy clone adapter remains available
+for compatibility:
 
 - `/api/clone/ema/options` — scanner configuration and public universe metadata;
 - `/api/clone/ema/search?q=...` — public instrument metadata search;
@@ -69,7 +68,7 @@ to open the previous Bharat Terminal / Paper Lab shell.
 
 Run it with the normal commands above, then open <http://127.0.0.1:8797>.
 
-## Put the clone online
+## Put the research workspace online
 
 The repository includes a production container and a Render Blueprint:
 
@@ -83,7 +82,7 @@ render.yaml
 
 1. Push this project to a Git provider.
 2. In Render, choose **New → Blueprint** and select the repository.
-3. Review the service named `tradebrahma-clone`, then deploy it.
+3. Review the service named `sab-ka-saath-sab-ka-vikas`, then deploy it.
 4. Render uses `/healthz` for health checks and supplies the public `PORT`.
 5. Add a custom domain in Render when the service is healthy, then point its DNS
    record at the hostname Render provides.

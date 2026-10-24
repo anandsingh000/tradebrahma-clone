@@ -205,6 +205,19 @@ type StockAnalysis = {
   errors?: string[];
 };
 
+type ResearchAgentStatus = {
+  runId?: string | null;
+  status: 'IDLE' | 'RUNNING' | 'COMPLETED' | 'FAILED' | string;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  lastUpdated?: string | null;
+  force?: boolean;
+  universeCount: number;
+  updatedRows: number;
+  message: string;
+  agents: Array<{ id: string; name: string; description: string; status: string; updatedRows: number; coverage: number; message: string }>;
+};
+
 type UniverseRow = {
   symbol: string;
   name: string;
@@ -493,8 +506,8 @@ function formatInstrumentClass(value: string | null | undefined) {
   return value.replaceAll('_', ' ').replace(/\b\w/g, character => character.toUpperCase());
 }
 
-async function requestMoneyMind<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(path, { signal, cache: 'no-store', headers: { Accept: 'application/json' } });
+async function requestMoneyMind<T>(path: string, signal?: AbortSignal, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, { ...init, signal, cache: 'no-store', headers: { Accept: 'application/json', ...(init?.headers ?? {}) } });
   let payload: unknown = null;
   try { payload = await response.json(); } catch { /* handled below */ }
   if (!response.ok) {
@@ -639,9 +652,9 @@ function LoginScreen({ onLogin }: { onLogin: (username: string) => void }) {
     <div className="mm-login-screen">
       <div className="mm-login-box">
         <div className="mm-login-logo-wrap">
-          <div className="mm-login-logo-mark" aria-hidden="true">TM</div>
-          <div className="mm-login-logo">The Money Mind</div>
-          <div className="mm-login-tagline">Money — What Matters Most</div>
+          <div className="mm-login-logo-mark" aria-hidden="true">SV</div>
+          <div className="mm-login-logo">Sab Ka Saath Sab Ka Vikas</div>
+          <div className="mm-login-tagline">Sab Ka Saath · Sab Ka Vikas</div>
         </div>
 
         <div className="mm-login-tabs" role="tablist" aria-label="Account access">
@@ -705,8 +718,8 @@ function Header({
       <div className="mm-header-brand-row">
         <button type="button" className="mm-menu-toggle" aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'} onClick={onToggleMenu}>☰</button>
         <div className="mm-brand">
-          <div className="mm-logo-mark" aria-hidden="true">TM</div>
-          <div><div className="mm-brand-title">The Money Mind</div><div className="mm-brand-subtitle">Money — What Matters Most</div></div>
+          <div className="mm-logo-mark" aria-hidden="true">SV</div>
+          <div><div className="mm-brand-title">Sab Ka Saath Sab Ka Vikas</div><div className="mm-brand-subtitle">Sab Ka Saath · Sab Ka Vikas</div></div>
         </div>
       </div>
       <div className="mm-market-ticker">
@@ -940,6 +953,26 @@ function StockAnalyzer({ stocks, onSelect }: { stocks: Stock[]; onSelect: (stock
   const [analysis, setAnalysis] = useState<StockAnalysis | null>(null);
   const [analysisLoading, setAnalysisLoading] = useState(false);
   const [analysisError, setAnalysisError] = useState('');
+  const [agentStatus, setAgentStatus] = useState<ResearchAgentStatus | null>(null);
+  const loadAgentStatus = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const next = await requestMoneyMind<ResearchAgentStatus>('/api/moneymind/agents/status', signal);
+      if (!signal?.aborted) setAgentStatus(next);
+    } catch { /* the analyzer remains usable if the optional scan receipt is unavailable */ }
+  }, []);
+  const startAgentScan = useCallback(async (force = false) => {
+    try {
+      const next = await requestMoneyMind<ResearchAgentStatus>(`/api/moneymind/agents/scan${force ? '?force=true' : ''}`, undefined, { method: 'POST' });
+      setAgentStatus(next);
+    } catch { /* current stock analysis has its own provider fallbacks */ }
+  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadAgentStatus(controller.signal);
+    void startAgentScan(false);
+    const timer = window.setInterval(() => { void loadAgentStatus(controller.signal); }, 5000);
+    return () => { controller.abort(); window.clearInterval(timer); };
+  }, [loadAgentStatus, startAgentScan]);
   useEffect(() => {
     const trimmed = query.trim();
     if (trimmed.length < 2) { setSuggestions([]); return; }
@@ -964,14 +997,15 @@ function StockAnalyzer({ stocks, onSelect }: { stocks: Stock[]; onSelect: (stock
     const controller = new AbortController();
     setAnalysisLoading(true);
     setAnalysisError('');
-    void requestMoneyMind<{ stock: Stock; analysis: StockAnalysis }>(`/api/moneymind/research/stocks/${encodeURIComponent(selectedSymbol)}`, controller.signal)
+    void requestMoneyMind<{ stock: Stock; analysis: StockAnalysis }>(`/api/moneymind/research/stocks/${encodeURIComponent(selectedSymbol)}?fresh=1`, controller.signal)
       .then(payload => { if (!controller.signal.aborted) { setSelected(payload.stock); setAnalysis(payload.analysis); } })
       .catch(cause => { if (!controller.signal.aborted) setAnalysisError(cause instanceof Error ? cause.message : 'Detailed analysis unavailable.'); })
       .finally(() => { if (!controller.signal.aborted) setAnalysisLoading(false); });
     return () => controller.abort();
   }, [selectedSymbol]);
   return <>
-    <SectionHeader title="Stock Analyzer" icon="🔬" description="Broad NSE research universe · verified public technical indicators + fundamental fields · search by company name or symbol" />
+    <SectionHeader title="Stock Analyzer" icon="🔬" description="Current-data analysis · coordinated research agents · verified public technical indicators + fundamental fields · search by company name or symbol" />
+    <ResearchAgentsBar status={agentStatus} onForceRefresh={() => { void startAgentScan(true); }} />
     <div className="mm-analyzer-search"><div className="mm-autocomplete"><input value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') analyze(); }} placeholder="Type 3+ chars: name or symbol…" /><div className="mm-suggestions">{suggestions.map(stock => <button type="button" key={stock.symbol} onClick={() => analyze(stock)}><strong>{stock.symbol}</strong><span>{stock.name}</span></button>)}</div></div><button type="button" className="mm-primary-button" onClick={() => analyze()}>▶ Analyze</button><span>🔍 Search by name or symbol · e.g. “Reli” or “Tata Motors”</span></div>
        {!selected ? <div className="mm-empty-state large">Enter a stock symbol or company name above and click Analyze</div> : 'score' in selected ? <><AnalyzerResult stock={selected} onSelect={onSelect} /><ResearchEvidenceCard stock={selected} /><FundamentalsCard fundamentals={selected.fundamentals} /><StockAnalysisDetail analysis={analysis} loading={analysisLoading} error={analysisError} /></> : <UniverseAnalyzerResult row={selected} />}
    </>;
@@ -986,6 +1020,13 @@ function FundamentalsCard({ fundamentals }: { fundamentals?: Fundamentals }) {
   const metrics = fundamentals?.metrics ?? {};
   const entries = Object.entries(metrics);
   return <div className={`mm-card mm-fundamentals-card ${status.toLowerCase()}`}><div className="mm-card-heading"><h2>Fundamentals</h2><span className="mm-fundamentals-status">{status}</span></div>{entries.length ? <div className="mm-fundamentals-grid">{entries.map(([name, value]) => <div key={name}><span>{name.replaceAll('_', ' ').toUpperCase()}</span><strong>{formatNumber(value)} Cr</strong></div>)}</div> : <p>{fundamentals?.message ?? 'No authorised fundamentals source is connected; financial statement values are withheld rather than inferred from quotes.'}</p>}{fundamentals?.unit && <small>Unit contract: {fundamentals.unit}{fundamentals.source ? ` · Source: ${fundamentals.source}` : ''}</small>}</div>;
+}
+
+function ResearchAgentsBar({ status, onForceRefresh }: { status: ResearchAgentStatus | null; onForceRefresh: () => void }) {
+  if (!status) return <div className="mm-agent-bar loading">◌ Connecting to the research agents…</div>;
+  const running = status.status === 'RUNNING';
+  const completedAt = status.lastUpdated ?? status.completedAt;
+  return <div className={`mm-agent-bar ${status.status.toLowerCase()}`}><div><strong>{running ? '◌ RESEARCH AGENTS SCANNING' : status.status === 'FAILED' ? '⚠ RESEARCH SCAN FAILED' : '● RESEARCH AGENTS READY'}</strong><span>{status.message}</span>{status.universeCount > 0 && <small>{status.universeCount.toLocaleString('en-IN')} stocks · {status.agents.filter(agent => agent.status === 'COMPLETED').length}/{status.agents.length} agents complete{completedAt ? ` · ${new Date(completedAt).toLocaleTimeString('en-IN')}` : ''}</small>}</div><button type="button" className="mm-secondary-button" onClick={onForceRefresh} disabled={running}>↻ {running ? 'Scanning…' : 'Scan all stocks'}</button></div>;
 }
 
 function ResearchEvidenceCard({ stock }: { stock: Stock }) {
@@ -1089,7 +1130,7 @@ function MostTraded({ stocks, onSelect, onRefresh, refreshing }: { stocks: Stock
 
 function DynamicMarketAnalysis({ market }: { market: MarketSnapshot | null }) {
   const cards = market?.tickers ?? [];
-  return <><SectionHeader title="Market Analysis" icon="📊" description="Market index snapshot loaded from the MoneyMind API" action={<span className={`mm-market-status ${market?.marketStatus === 'OPEN' ? 'open' : 'closed'}`}>● {market?.marketStatus ?? 'CLOSED'}</span>} /><div className="mm-market-grid">{cards.slice(0, 2).map(ticker => <div className="mm-market-card" key={ticker.symbol}><div className="mm-card-heading"><h2>{ticker.symbol}</h2><span className={toneFor(ticker.changePercent)}>{ticker.changePercent >= 0 ? '▲ BULLISH' : '▼ BEARISH'}</span></div><strong className="mm-market-price">{formatNumber(ticker.value)}</strong> <span className={toneFor(ticker.changePercent)}>{formatPercent(ticker.changePercent)}</span><div className="mm-mini-chart"><span style={{ height: '38%' }} /><span style={{ height: '46%' }} /><span style={{ height: '43%' }} /><span style={{ height: '59%' }} /><span style={{ height: '51%' }} /><span style={{ height: '72%' }} /><span style={{ height: '68%' }} /><span style={{ height: '84%' }} /></div><div className="mm-level-list"><div><span>R2</span><strong>—</strong></div><div><span>Pivot</span><strong>{formatNumber(ticker.value, 0)}</strong></div><div><span>S1</span><strong>—</strong></div></div></div>)}</div><div className="mm-card"><div className="mm-card-heading"><h2>Market Breadth</h2><span className="mm-muted">{market?.dataSource ?? 'Waiting for API source'}</span></div><div className="mm-breadth"><div><span>ADVANCES</span><strong>—</strong></div><div><span>DECLINES</span><strong>—</strong></div><div><span>UNCHANGED</span><strong>—</strong></div><div><span>ADV/DEC</span><strong>—</strong></div></div></div></>;
+  return <><SectionHeader title="Market Analysis" icon="📊" description="Market index snapshot loaded from the Sab Ka Saath Sab Ka Vikas API" action={<span className={`mm-market-status ${market?.marketStatus === 'OPEN' ? 'open' : 'closed'}`}>● {market?.marketStatus ?? 'CLOSED'}</span>} /><div className="mm-market-grid">{cards.slice(0, 2).map(ticker => <div className="mm-market-card" key={ticker.symbol}><div className="mm-card-heading"><h2>{ticker.symbol}</h2><span className={toneFor(ticker.changePercent)}>{ticker.changePercent >= 0 ? '▲ BULLISH' : '▼ BEARISH'}</span></div><strong className="mm-market-price">{formatNumber(ticker.value)}</strong> <span className={toneFor(ticker.changePercent)}>{formatPercent(ticker.changePercent)}</span><div className="mm-mini-chart"><span style={{ height: '38%' }} /><span style={{ height: '46%' }} /><span style={{ height: '43%' }} /><span style={{ height: '59%' }} /><span style={{ height: '51%' }} /><span style={{ height: '72%' }} /><span style={{ height: '68%' }} /><span style={{ height: '84%' }} /></div><div className="mm-level-list"><div><span>R2</span><strong>—</strong></div><div><span>Pivot</span><strong>{formatNumber(ticker.value, 0)}</strong></div><div><span>S1</span><strong>—</strong></div></div></div>)}</div><div className="mm-card"><div className="mm-card-heading"><h2>Market Breadth</h2><span className="mm-muted">{market?.dataSource ?? 'Waiting for API source'}</span></div><div className="mm-breadth"><div><span>ADVANCES</span><strong>—</strong></div><div><span>DECLINES</span><strong>—</strong></div><div><span>UNCHANGED</span><strong>—</strong></div><div><span>ADV/DEC</span><strong>—</strong></div></div></div></>;
 }
 
 function ProfileView({ username, onStateChange }: { username: string; onStateChange: () => void }) {
@@ -1108,7 +1149,7 @@ function UtilityView({ view, stocks, onSelect, onRefresh, refreshing }: { view: 
 function DisclaimerModal({ onClose }: { onClose: () => void }) {
   const [checked, setChecked] = useState([false, false, false]);
   const accepted = checked.every(Boolean);
-  return <div className="mm-modal-backdrop" role="presentation"><div className="mm-modal mm-disclaimer-modal" role="dialog" aria-modal="true" aria-labelledby="mm-disclaimer-title"><button type="button" className="mm-modal-close" onClick={onClose}>✕</button><h2 id="mm-disclaimer-title">Important Disclaimer</h2><p className="mm-modal-subtitle">Please read carefully before proceeding</p><div className="mm-disclaimer-section"><h3>Not Investment Advice</h3><p>The Money Mind is a technical analysis educational tool only. It is not registered with SEBI as a Research Analyst, Investment Adviser, or Portfolio Manager. Information and signals do not constitute advice or a solicitation to trade.</p></div><div className="mm-disclaimer-section"><h3>Risk Disclosure</h3><ul><li>Investments can go down as well as up, and you may lose some or all invested capital.</li><li>Past performance and technical patterns do not guarantee future results.</li><li>Volatility, liquidity and leverage can amplify risk.</li></ul></div>{['I understand this is an educational tool only and not a SEBI-registered advisory service.', 'I understand the risks of investing, including the possibility of losing my entire investment.', 'I will consult a SEBI-registered advisor before making investment decisions.'].map((label, index) => <label className="mm-check-row" key={label}><input type="checkbox" checked={checked[index]} onChange={event => setChecked(values => values.map((value, item) => item === index ? event.target.checked : value))} /><span>{label}</span></label>)}<button type="button" className="mm-primary-button full" disabled={!accepted} onClick={onClose}>I Understand &amp; Accept — Proceed →</button></div></div>;
+  return <div className="mm-modal-backdrop" role="presentation"><div className="mm-modal mm-disclaimer-modal" role="dialog" aria-modal="true" aria-labelledby="mm-disclaimer-title"><button type="button" className="mm-modal-close" onClick={onClose}>✕</button><h2 id="mm-disclaimer-title">Important Disclaimer</h2><p className="mm-modal-subtitle">Please read carefully before proceeding</p><div className="mm-disclaimer-section"><h3>Not Investment Advice</h3><p>Sab Ka Saath Sab Ka Vikas is a technical analysis educational tool only. It is not registered with SEBI as a Research Analyst, Investment Adviser, or Portfolio Manager. Information and signals do not constitute advice or a solicitation to trade.</p></div><div className="mm-disclaimer-section"><h3>Risk Disclosure</h3><ul><li>Investments can go down as well as up, and you may lose some or all invested capital.</li><li>Past performance and technical patterns do not guarantee future results.</li><li>Volatility, liquidity and leverage can amplify risk.</li></ul></div>{['I understand this is an educational tool only and not a SEBI-registered advisory service.', 'I understand the risks of investing, including the possibility of losing my entire investment.', 'I will consult a SEBI-registered advisor before making investment decisions.'].map((label, index) => <label className="mm-check-row" key={label}><input type="checkbox" checked={checked[index]} onChange={event => setChecked(values => values.map((value, item) => item === index ? event.target.checked : value))} /><span>{label}</span></label>)}<button type="button" className="mm-primary-button full" disabled={!accepted} onClick={onClose}>I Understand &amp; Accept — Proceed →</button></div></div>;
 }
 
 function NotificationPanel({ onClose }: { onClose: () => void }) {
@@ -1133,7 +1174,7 @@ function DynamicStockModal({ stock, onClose }: { stock: Stock; onClose: () => vo
     const controller = new AbortController();
     setCurrent(stock);
     setLoading(true);
-    void requestMoneyMind<{ stock: Stock }>(`/api/moneymind/research/stocks/${encodeURIComponent(stock.symbol)}`, controller.signal)
+    void requestMoneyMind<{ stock: Stock }>(`/api/moneymind/research/stocks/${encodeURIComponent(stock.symbol)}?fresh=1`, controller.signal)
       .then(payload => setCurrent(payload.stock))
       .catch(() => undefined)
       .finally(() => setLoading(false));
@@ -1144,7 +1185,7 @@ function DynamicStockModal({ stock, onClose }: { stock: Stock; onClose: () => vo
 
 function DataFeedBanner({ status, error, market, onRetry, onConnect }: { status: FeedStatus; error: string; market: MarketSnapshot | null; onRetry: () => void; onConnect: () => void }) {
   if (status === 'ready' && market) return <div className={`mm-data-feed-banner ${market.isLive ? 'ready live' : market.liveError ? 'error' : 'ready'}`}><span>● {market.isLive ? 'UPSTOX LIVE QUOTES' : market.liveError ? 'UPSTOX CONNECTION ERROR' : 'LOCAL API SOURCE'}</span><span>{market.liveError ?? market.dataSource}</span><span>Updated {new Date(market.lastUpdated).toLocaleTimeString('en-IN')}</span>{!market.isLive && <button type="button" onClick={onConnect}>Connect Upstox</button>}</div>;
-  if (status === 'loading') return <div className="mm-data-feed-banner loading"><span>◌ Loading dashboard data…</span><span>Connecting to local MoneyMind API</span></div>;
+  if (status === 'loading') return <div className="mm-data-feed-banner loading"><span>◌ Loading dashboard data…</span><span>Connecting to Sab Ka Saath Sab Ka Vikas API</span></div>;
   return <div className="mm-data-feed-banner error"><span>⚠ Data feed unavailable</span><span>{error || 'Start the backend and retry.'}</span><button type="button" onClick={onRetry}>Retry</button></div>;
 }
 
@@ -1206,7 +1247,7 @@ function Dashboard({ username, onLogout }: { username: string; onLogout: () => v
     } catch (cause) {
       setStocks(FALLBACK_STOCKS);
       setFeedStatus('error');
-      setFeedError(cause instanceof Error ? cause.message : 'Could not load the MoneyMind data feed.');
+      setFeedError(cause instanceof Error ? cause.message : 'Could not load the Sab Ka Saath Sab Ka Vikas data feed.');
     }
   }, []);
 
@@ -1224,7 +1265,7 @@ function Dashboard({ username, onLogout }: { username: string; onLogout: () => v
   const navigate = (next: ViewId) => { setView(next); setMobileOpen(false); };
   const openUpstox = () => navigate('profile');
 
-  return <div className="mm-app"><Header username={username} now={now} mobileOpen={mobileOpen} market={market} feedStatus={feedStatus} onToggleMenu={() => setMobileOpen(value => !value)} onRefresh={refreshFeed} onNotifications={() => setNotificationsOpen(value => !value)} onLogout={onLogout} /><div className="mm-layout"><Sidebar view={view} open={mobileOpen} onNavigate={navigate} market={market} onConnect={openUpstox} /><main className="mm-main" id="main-content"><DataFeedBanner status={feedStatus} error={feedError} market={market} onRetry={() => { void refreshFeed(); }} onConnect={openUpstox} />{feedStatus === 'loading' && stocks.length === 0 ? <div className="mm-empty-state large">Loading the MoneyMind data feed…</div> : <ViewRenderer view={view} stocks={stocks} market={market} onSelect={setSelectedStock} watchlist={watchlist} onWatchlistChange={setWatchlist} username={username} onRefresh={refreshFeed} refreshing={refreshing} onStateChange={() => { void refreshFeed(); }} />}</main></div><DisclaimerBar onOpen={() => setDisclaimerOpen(true)} /><button type="button" className="mm-chat-fab" onClick={() => setChatOpen(value => !value)} aria-label="Open chat">💬</button>{notificationsOpen && <NotificationPanel onClose={() => setNotificationsOpen(false)} />}{chatOpen && <ChatPanel onClose={() => setChatOpen(false)} />}{selectedStock && <DynamicStockModal stock={selectedStock} onClose={() => setSelectedStock(null)} />}{disclaimerOpen && <DisclaimerModal onClose={() => setDisclaimerOpen(false)} />}</div>;
+  return <div className="mm-app"><Header username={username} now={now} mobileOpen={mobileOpen} market={market} feedStatus={feedStatus} onToggleMenu={() => setMobileOpen(value => !value)} onRefresh={refreshFeed} onNotifications={() => setNotificationsOpen(value => !value)} onLogout={onLogout} /><div className="mm-layout"><Sidebar view={view} open={mobileOpen} onNavigate={navigate} market={market} onConnect={openUpstox} /><main className="mm-main" id="main-content"><DataFeedBanner status={feedStatus} error={feedError} market={market} onRetry={() => { void refreshFeed(); }} onConnect={openUpstox} />{feedStatus === 'loading' && stocks.length === 0 ? <div className="mm-empty-state large">Loading the Sab Ka Saath Sab Ka Vikas data feed…</div> : <ViewRenderer view={view} stocks={stocks} market={market} onSelect={setSelectedStock} watchlist={watchlist} onWatchlistChange={setWatchlist} username={username} onRefresh={refreshFeed} refreshing={refreshing} onStateChange={() => { void refreshFeed(); }} />}</main></div><DisclaimerBar onOpen={() => setDisclaimerOpen(true)} /><button type="button" className="mm-chat-fab" onClick={() => setChatOpen(value => !value)} aria-label="Open chat">💬</button>{notificationsOpen && <NotificationPanel onClose={() => setNotificationsOpen(false)} />}{chatOpen && <ChatPanel onClose={() => setChatOpen(false)} />}{selectedStock && <DynamicStockModal stock={selectedStock} onClose={() => setSelectedStock(null)} />}{disclaimerOpen && <DisclaimerModal onClose={() => setDisclaimerOpen(false)} />}</div>;
 }
 
 export default function MoneyMindCloneApp() {

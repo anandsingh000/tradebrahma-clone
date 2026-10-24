@@ -60,7 +60,7 @@
 .mm-login-logo-wrap { display: flex; flex-direction: column; align-items: center; margin-bottom: 25px; }
 .mm-login-logo-mark, .mm-logo-mark { display: grid; place-items: center; color: #15100a; background: radial-gradient(circle at 35% 30%, #fff2c7, var(--mm-amber) 60%, #8b5409); border: 2px solid rgba(245, 166, 35, .55); border-radius: 50%; box-shadow: 0 0 23px rgba(245, 166, 35, .2); font-family: "IBM Plex Mono", Consolas, monospace; font-weight: 800; letter-spacing: -.12em; }
 .mm-login-logo-mark { width: 76px; height: 76px; margin-bottom: 10px; font-size: 21px; }
-.mm-login-logo { color: var(--mm-amber); font-family: Georgia, "Times New Roman", serif; font-size: 24px; font-weight: 900; }
+.mm-login-logo { color: var(--mm-amber); font-family: Georgia, "Times New Roman", serif; font-size: 20px; font-weight: 900; text-align: center; }
 .mm-login-tagline { color: var(--mm-muted); font-family: "IBM Plex Mono", Consolas, monospace; font-size: 9px; letter-spacing: .2em; text-transform: uppercase; }
 .mm-login-tabs { display: flex; margin-bottom: 23px; border-bottom: 1px solid var(--mm-border); }
 .mm-login-tabs button { flex: 1; min-height: 35px; padding: 8px; color: var(--mm-muted); background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0; font-family: "IBM Plex Mono", Consolas, monospace; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; }
@@ -102,7 +102,7 @@
 .mm-header-brand-row { display: flex; align-items: center; gap: 12px; }
 .mm-brand { display: flex; align-items: center; gap: 10px; min-width: max-content; }
 .mm-logo-mark { width: 42px; height: 42px; font-size: 12px; }
-.mm-brand-title { color: var(--mm-amber); font-family: Georgia, "Times New Roman", serif; font-size: 18px; font-weight: 900; line-height: 1; }
+.mm-brand-title { max-width: 260px; color: var(--mm-amber); font-family: Georgia, "Times New Roman", serif; font-size: 15px; font-weight: 900; line-height: 1.05; }
 .mm-brand-subtitle { margin-top: 4px; color: var(--mm-muted); font-family: "IBM Plex Mono", Consolas, monospace; font-size: 8px; letter-spacing: .16em; text-transform: uppercase; }
 .mm-menu-toggle { display: none; color: var(--mm-muted); border-color: var(--mm-border); font-size: 17px; }
 .mm-market-ticker { display: flex; align-items: center; justify-content: center; gap: clamp(10px, 2.3vw, 26px); min-width: 0; overflow: hidden; }
@@ -242,6 +242,8 @@
 .mm-research-card { border-color: rgba(54, 214, 138, .24); }.mm-research-card h2 { color: var(--mm-green); }.mm-research-card small { color: var(--mm-muted); font-family: "IBM Plex Mono", Consolas, monospace; font-size: 10px; line-height: 1.55; }.mm-research-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }.mm-research-grid > div { padding: 9px; background: var(--mm-surface); border-radius: 6px; }.mm-research-grid span { display: block; color: var(--mm-muted); font-family: "IBM Plex Mono", Consolas, monospace; font-size: 9px; }.mm-research-grid strong { display: block; margin-top: 4px; color: var(--mm-text); font-family: "IBM Plex Mono", Consolas, monospace; font-size: 12px; }
 .mm-indicator-table { width: 100%; border-collapse: collapse; }.mm-indicator-table th, .mm-indicator-table td { padding: 10px 12px; border-bottom: 1px solid var(--mm-border); font-family: "IBM Plex Mono", Consolas, monospace; font-size: 10px; text-align: left; }.mm-indicator-table th { color: var(--mm-muted); font-size: 9px; letter-spacing: .1em; text-transform: uppercase; }.mm-reasons { display: grid; gap: 8px; margin: 0; padding-left: 19px; color: var(--mm-muted); }.mm-reasons li::marker { color: var(--mm-amber); }
 .mm-analysis-detail { display: grid; gap: 0; }
+.mm-agent-bar { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: -8px 0 18px; padding: 10px 13px; color: var(--mm-muted); background: rgba(54, 214, 138, .045); border: 1px solid rgba(54, 214, 138, .22); border-radius: 8px; font-family: "IBM Plex Mono", Consolas, monospace; font-size: 9px; }
+.mm-agent-bar > div { display: grid; gap: 3px; min-width: 0; }.mm-agent-bar strong { color: var(--mm-green); letter-spacing: .08em; }.mm-agent-bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }.mm-agent-bar small { color: var(--mm-faint); }.mm-agent-bar.loading, .mm-agent-bar.running { color: var(--mm-amber); background: rgba(245, 166, 35, .045); border-color: rgba(245, 166, 35, .24); }.mm-agent-bar.loading strong, .mm-agent-bar.running strong { color: var(--mm-amber); }.mm-agent-bar.failed { color: var(--mm-red); background: rgba(255, 92, 92, .045); border-color: rgba(255, 92, 92, .24); }.mm-agent-bar.failed strong { color: var(--mm-red); }
 .mm-analysis-source-line { display: flex; justify-content: space-between; gap: 12px; margin: -8px 0 14px; color: var(--mm-muted); font-family: "IBM Plex Mono", Consolas, monospace; font-size: 9px; line-height: 1.5; }
 .mm-analysis-summary { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 9px; margin-bottom: 14px; }
 .mm-analysis-summary > div, .mm-analysis-metric, .mm-ma-card { padding: 12px; background: var(--mm-card); border: 1px solid var(--mm-border); border-radius: 9px; }

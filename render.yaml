@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: tradebrahma-clone
+    name: sab-ka-saath-sab-ka-vikas
     runtime: docker
     plan: free
     autoDeploy: true
