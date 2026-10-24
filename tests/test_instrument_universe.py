@@ -1,6 +1,6 @@
 import unittest
 
-from backend.instrument_universe import build_universe, filter_universe
+from backend.instrument_universe import build_all_instruments, build_universe, filter_instruments, filter_universe
 
 
 class InstrumentUniverseTests(unittest.TestCase):
@@ -62,6 +62,54 @@ class InstrumentUniverseTests(unittest.TestCase):
             }],
         )
         self.assertEqual(rows, [])
+
+    def test_all_instruments_preserves_derivative_metadata_and_does_not_merge(self):
+        rows = build_all_instruments(
+            [
+                {
+                    "segment": "NSE_FO",
+                    "exchange": "NSE",
+                    "instrument_type": "CE",
+                    "trading_symbol": "NIFTY 25000 CE 30 OCT 26",
+                    "name": "NIFTY",
+                    "instrument_key": "NSE_FO|1",
+                    "underlying_symbol": "NIFTY",
+                    "expiry": 1793384999000,
+                    "strike_price": 25000,
+                    "lot_size": 75,
+                    "tick_size": 5,
+                    "weekly": True,
+                },
+                {
+                    "segment": "BSE_EQ",
+                    "exchange": "BSE",
+                    "instrument_type": "B",
+                    "trading_symbol": "ACME",
+                    "name": "Acme Limited",
+                    "isin": "INE000000001",
+                    "instrument_key": "BSE_EQ|INE000000001",
+                },
+            ],
+            [
+                {
+                    "segment": "NSE_EQ",
+                    "exchange": "NSE",
+                    "instrument_type": "EQ",
+                    "trading_symbol": "ACME",
+                    "name": "Acme Limited",
+                    "isin": "INE000000001",
+                    "instrument_key": "NSE_EQ|INE000000001",
+                }
+            ],
+        )
+        self.assertEqual(len(rows), 3)
+        option = next(row for row in rows if row["instrumentKey"] == "NSE_FO|1")
+        self.assertEqual(option["instrumentClass"], "derivative")
+        self.assertEqual(option["instrumentType"], "CE")
+        self.assertEqual(option["strikePrice"], 25000)
+        self.assertEqual(option["lotSize"], 75)
+        self.assertTrue(option["weekly"])
+        self.assertEqual({row["instrumentKey"] for row in filter_instruments(rows, instrument_class_filter="equity")}, {"BSE_EQ|INE000000001", "NSE_EQ|INE000000001"})
 
 
 if __name__ == "__main__":

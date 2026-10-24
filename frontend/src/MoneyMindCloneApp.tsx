@@ -40,10 +40,20 @@ type ViewId =
   | 'chart_patterns_combo'
   | 'market_analysis'
   | 'most_traded'
+  | 'all_instruments'
   | 'universe'
   | 'profile';
 
 type Tone = 'positive' | 'negative' | 'neutral' | 'accent' | 'blue' | 'purple' | 'green' | 'red' | 'amber' | 'teal' | 'pink';
+
+type Fundamentals = {
+  status: 'VERIFIED' | 'REJECTED' | 'UNAVAILABLE' | string;
+  source?: string | null;
+  unit?: string | null;
+  metrics?: Record<string, number>;
+  rejected?: string[];
+  message?: string;
+};
 
 type Stock = {
   symbol: string;
@@ -51,29 +61,58 @@ type Stock = {
   sector: string;
   industry: string;
   marketCap: 'Large' | 'Mid' | 'Small' | 'Micro';
+  marketCapCr?: number | null;
   score: number;
   signal: string;
   price: number;
   change: number;
   pe: number | null;
+  pb?: number | null;
+  ps?: number | null;
   forwardPe: number | null;
   eps: number | null;
   roe: number | null;
+  roa?: number | null;
+  grossMargin?: number | null;
+  operatingMargin?: number | null;
+  netMargin?: number | null;
+  debtToEquity?: number | null;
+  currentRatio?: number | null;
   revenueGrowth: number | null;
   earningsGrowth: number | null;
+  quarterRevenueGrowth?: number | null;
+  quarterEarningsGrowth?: number | null;
+  revenueCr?: number | null;
+  netIncomeCr?: number | null;
+  freeCashFlowCr?: number | null;
   rsi: number;
   adx: number;
   volume: number;
+  actualVolume?: number | null;
   trend: string;
   strategies: string[];
-  stopLoss: number;
-  target: number;
+  stopLoss: number | null;
+  target: number | null;
   high52: number;
   low52: number;
   isLive?: boolean;
   liveVolume?: number | null;
   quoteReceivedAt?: string | null;
   instrumentKey?: string;
+  fundamentals?: Fundamentals;
+  technicalScore?: number | null;
+  fundamentalScore?: number | null;
+  technicalRating?: number | null;
+  technicalRatingLabel?: string | null;
+  macd?: number | null;
+  macdSignal?: number | null;
+  sma20?: number | null;
+  sma50?: number | null;
+  sma200?: number | null;
+  ema20?: number | null;
+  position52w?: number | null;
+  dataSource?: string;
+  researchStatus?: string;
 };
 
 type UniverseRow = {
@@ -84,6 +123,21 @@ type UniverseRow = {
   isin: string | null;
   instrumentKey: string;
   instrumentType?: string | null;
+  instrumentClass?: string | null;
+  segment?: string | null;
+  assetType?: string | null;
+  underlyingType?: string | null;
+  underlyingSymbol?: string | null;
+  expiry?: number | null;
+  expiryDate?: string | null;
+  strikePrice?: number | null;
+  lotSize?: number | null;
+  minimumLot?: number | null;
+  tickSize?: number | null;
+  qtyMultiplier?: number | null;
+  weekly?: boolean | null;
+  securityType?: string | null;
+  priceQuoteUnit?: string | null;
   price?: number | null;
   change?: number | null;
   liveVolume?: number | null;
@@ -115,13 +169,31 @@ type UniversePayload = {
   lastUpdated: string;
   liveError?: string;
 };
+type InstrumentPayload = {
+  rows: UniverseRow[];
+  exchange: string;
+  segment: string;
+  category: string;
+  instrumentType: string;
+  count: number;
+  total: number;
+  page: number;
+  pageSize: number;
+  catalogCount: number;
+  availableSegments: string[];
+  availableCategories: string[];
+  dataSource: string;
+  isLive: boolean;
+  lastUpdated: string;
+  liveError?: string;
+};
 type FeedStatus = 'loading' | 'ready' | 'error';
 
 type NavItem = { id: ViewId; label: string; icon: string; badge?: string };
 type NavGroup = { label: string; items: NavItem[] };
 
 const NAV_GROUPS: NavGroup[] = [
-  { label: 'Overview', items: [{ id: 'sector_screener', label: 'Sector Screener', icon: '🏭' }, { id: 'universe', label: 'All NSE/BSE Stocks', icon: '🧾', badge: 'LIVE' }] },
+  { label: 'Overview', items: [{ id: 'sector_screener', label: 'Sector Screener', icon: '🏭' }, { id: 'universe', label: 'All NSE/BSE Stocks', icon: '🧾', badge: 'LIVE' }, { id: 'all_instruments', label: 'All Instruments', icon: '🗂️', badge: 'MASTER' }] },
   {
     label: 'Strategy Screeners',
     items: [
@@ -278,6 +350,7 @@ const FALLBACK_STOCKS: Stock[] = [
 
 const VIEW_COPY: Partial<Record<ViewId, { title: string; icon: string; description: string }>> = {
   universe: { title: 'All NSE/BSE Stocks', icon: '🧾', description: 'The complete public equity instrument universe, paginated and quote-enriched on demand.' },
+  all_instruments: { title: 'All Instruments', icon: '🗂️', description: 'The literal public NSE/BSE master: equities, ETFs, funds, bonds, indexes, derivatives, currency and commodity contracts.' },
   strategy: { title: 'All Strategies', icon: '🎯', description: 'A combined view of the strongest technical and fundamental setups.' },
   swing: { title: 'Short Term', icon: '🔀', description: 'Short-term setups using trend, momentum, volume and risk filters.' },
   long_term: { title: 'Long Term', icon: '📈', description: 'Long-term candidates with durable growth, quality and trend alignment.' },
@@ -318,6 +391,18 @@ function formatPercent(value: number | null | undefined) {
   return `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`;
 }
 
+function formatExpiry(value: string | number | null | undefined) {
+  if (value === null || value === undefined || value === '') return '—';
+  const date = typeof value === 'number' ? new Date(value) : new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: '2-digit', timeZone: 'UTC' });
+}
+
+function formatInstrumentClass(value: string | null | undefined) {
+  if (!value) return 'Other';
+  return value.replaceAll('_', ' ').replace(/\b\w/g, character => character.toUpperCase());
+}
+
 async function requestMoneyMind<T>(path: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch(path, { signal, cache: 'no-store', headers: { Accept: 'application/json' } });
   let payload: unknown = null;
@@ -335,9 +420,12 @@ type ScreenerPayload = {
   view: string;
   rows: Stock[];
   count: number;
+  universeCount?: number;
   lastUpdated: string;
   dataSource: string;
   isLive: boolean;
+  researchStatus?: string;
+  message?: string;
 };
 
 function useMoneyMindScreener(view: ViewId, filters: Record<string, string>, fallbackRows: Stock[]) {
@@ -358,7 +446,7 @@ function useMoneyMindScreener(view: ViewId, filters: Record<string, string>, fal
     const timer = window.setTimeout(() => {
       setStatus('loading');
       setError('');
-      void requestMoneyMind<ScreenerPayload>(`/api/moneymind/screener?${query}`, controller.signal)
+      void requestMoneyMind<ScreenerPayload>(`/api/moneymind/research/screener?${query}`, controller.signal)
         .then(payload => {
           if (controller.signal.aborted) return;
           setRows(payload.rows);
@@ -598,7 +686,7 @@ function StockTable({ rows, onSelect }: { rows: Stock[]; onSelect: (stock: Stock
 
   const header = (key: keyof Stock, label: string) => <th><button type="button" onClick={() => sort(key)}>{label} {sortKey === key ? (descending ? '▼' : '▲') : '⇅'}</button></th>;
 
-  return <div className="mm-table-wrap"><table className="mm-stock-table"><thead><tr><th>#</th>{header('symbol', 'Symbol')}{header('score', 'Score')}<th>Signal</th>{header('price', 'Price')}{header('change', '1D %')}{header('marketCap', 'Mkt Cap')}{header('pe', 'P/E')}<th>ROE</th><th>RSI</th><th>ADX</th><th>Vol</th><th>Trend</th><th>Strategies</th><th>SL / T1</th><th>Target</th></tr></thead><tbody>{sorted.map((stock, index) => <tr key={stock.symbol} onClick={() => onSelect(stock)}><td><span className="mm-rank">{index + 1}</span></td><td><button type="button" className="mm-symbol-button" onClick={event => { event.stopPropagation(); onSelect(stock); }}>{stock.symbol}<small>{stock.industry}</small><em>{stock.isLive ? 'LIVE · ' : ''}{stock.marketCap}</em></button></td><td><strong className={stock.score >= 90 ? 'positive' : 'accent-text'}>{stock.score}</strong></td><td><span className={`mm-signal ${stock.signal.toLowerCase().replace(' ', '-')}`}>{stock.signal}</span></td><td>₹{formatNumber(stock.price)}</td><td className={toneFor(stock.change)}>{formatPercent(stock.change)}</td><td>₹{stock.marketCap === 'Large' ? '1.2L' : stock.marketCap === 'Mid' ? '2.3K' : '320'} Cr</td><td>{stock.pe === null ? '—' : `${formatNumber(stock.pe, 1)}x`}</td><td>{stock.roe === null ? '—' : `${formatNumber(stock.roe, 1)}%`}</td><td>{formatNumber(stock.rsi, 1)}</td><td>{formatNumber(stock.adx, 1)}</td><td>{stock.isLive && stock.liveVolume !== null && stock.liveVolume !== undefined ? formatNumber(stock.liveVolume, 0) : `${formatNumber(stock.volume, 1)}x`}</td><td><span className="mm-trend">💪↑ {stock.trend}</span></td><td><div className="mm-tag-list">{stock.strategies.slice(0, 3).map(strategy => <span key={strategy}>{strategy}</span>)}</div></td><td><small>SL: ₹{formatNumber(stock.stopLoss)}<br />T1: ₹{formatNumber(stock.target)}</small></td><td>₹{formatNumber(stock.target)}</td></tr>)}</tbody></table>{rows.length === 0 && <div className="mm-empty-state">No stocks match these filters.</div>}</div>;
+  return <div className="mm-table-wrap"><table className="mm-stock-table"><thead><tr><th>#</th>{header('symbol', 'Symbol')}{header('score', 'Score')}<th>Signal</th>{header('price', 'Price')}{header('change', '1D %')}{header('marketCap', 'Mkt Cap')}{header('pe', 'P/E')}<th>ROE</th><th>RSI</th><th>ADX</th><th>Vol</th><th>Trend</th><th>Strategies</th><th>SL / T1</th><th>Target</th></tr></thead><tbody>{sorted.map((stock, index) => <tr key={stock.symbol} onClick={() => onSelect(stock)}><td><span className="mm-rank">{index + 1}</span></td><td><button type="button" className="mm-symbol-button" onClick={event => { event.stopPropagation(); onSelect(stock); }}>{stock.symbol}<small>{stock.industry}</small><em>{stock.isLive ? 'LIVE · ' : ''}{stock.marketCap}</em></button></td><td><strong className={(stock.score ?? 0) >= 90 ? 'positive' : 'accent-text'}>{stock.score ?? '—'}</strong></td><td><span className={`mm-signal ${stock.signal.toLowerCase().replace(' ', '-')}`}>{stock.signal}</span></td><td>₹{formatNumber(stock.price)}</td><td className={toneFor(stock.change)}>{formatPercent(stock.change)}</td><td>{stock.marketCapCr ? `₹${formatNumber(stock.marketCapCr, 0)} Cr` : '—'}</td><td>{stock.pe === null ? '—' : `${formatNumber(stock.pe, 1)}x`}</td><td>{stock.roe === null ? '—' : `${formatNumber(stock.roe, 1)}%`}</td><td>{formatNumber(stock.rsi, 1)}</td><td>{formatNumber(stock.adx, 1)}</td><td>{stock.actualVolume !== null && stock.actualVolume !== undefined ? formatNumber(stock.actualVolume, 0) : `${formatNumber(stock.volume, 1)}x`}</td><td><span className="mm-trend">💪↑ {stock.trend}</span></td><td><div className="mm-tag-list">{stock.strategies.slice(0, 3).map(strategy => <span key={strategy}>{strategy}</span>)}</div></td><td><small>SL: {stock.stopLoss === null || stock.stopLoss === undefined ? '—' : `₹${formatNumber(stock.stopLoss)}`}<br />T1: {stock.target === null || stock.target === undefined ? '—' : `₹${formatNumber(stock.target)}`}</small></td><td>{stock.target === null || stock.target === undefined ? '—' : `₹${formatNumber(stock.target)}`}</td></tr>)}</tbody></table>{rows.length === 0 && <div className="mm-empty-state">No stocks match these filters.</div>}</div>;
 }
 
 function UniverseTable({ rows }: { rows: UniverseRow[] }) {
@@ -650,6 +738,62 @@ function UniverseView() {
   </>;
 }
 
+function AllInstrumentsTable({ rows }: { rows: UniverseRow[] }) {
+  return <div className="mm-table-wrap"><table className="mm-stock-table mm-universe-table mm-instrument-table"><thead><tr><th>#</th><th>Symbol / Contract</th><th>Name</th><th>Exchange</th><th>Segment</th><th>Class</th><th>Type</th><th>Expiry</th><th>Strike</th><th>Lot</th><th>Price</th><th>1D %</th><th>ISIN</th></tr></thead><tbody>{rows.map((row, index) => <tr key={row.instrumentKey}><td><span className="mm-rank">{index + 1}</span></td><td><strong>{row.symbol}</strong>{row.weekly && <small className="mm-muted"> WEEKLY</small>}{row.isLive && <small className="positive"> LIVE</small>}<small className="mm-muted">{row.underlyingSymbol ? `Underlying: ${row.underlyingSymbol}` : row.instrumentKey}</small></td><td>{row.name}</td><td>{row.exchange}</td><td>{row.segment ?? '—'}</td><td><span className="mm-instrument-class">{formatInstrumentClass(row.instrumentClass)}</span></td><td>{row.instrumentType ?? '—'}</td><td>{formatExpiry(row.expiryDate ?? row.expiry)}</td><td>{formatNumber(row.strikePrice)}</td><td>{formatNumber(row.lotSize, 0)}</td><td>{row.price === null || row.price === undefined ? '—' : `₹${formatNumber(row.price)}`}</td><td className={toneFor(row.change ?? 0)}>{formatPercent(row.change)}</td><td className="mm-muted">{row.isin ?? '—'}</td></tr>)}</tbody></table>{rows.length === 0 && <div className="mm-empty-state">No public instruments match these filters.</div>}</div>;
+}
+
+function AllInstrumentsView() {
+  const [query, setQuery] = useState('');
+  const [exchange, setExchange] = useState('all');
+  const [segment, setSegment] = useState('all');
+  const [category, setCategory] = useState('all');
+  const [instrumentType, setInstrumentType] = useState('');
+  const [page, setPage] = useState(1);
+  const [payload, setPayload] = useState<InstrumentPayload | null>(null);
+  const [status, setStatus] = useState<FeedStatus>('loading');
+  const [error, setError] = useState('');
+  const pageSize = 50;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setStatus('loading');
+      setError('');
+      const params = new URLSearchParams({ page: String(page), page_size: String(pageSize), exchange, segment, category });
+      if (query.trim()) params.set('q', query.trim());
+      if (instrumentType.trim()) params.set('instrument_type', instrumentType.trim());
+      void requestMoneyMind<InstrumentPayload>(`/api/moneymind/instruments?${params}`, controller.signal)
+        .then(next => { if (!controller.signal.aborted) { setPayload(next); setStatus('ready'); } })
+        .catch(cause => { if (!controller.signal.aborted) { setStatus('error'); setError(cause instanceof Error ? cause.message : 'Instrument catalog unavailable.'); } });
+    }, 180);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [category, exchange, instrumentType, page, query, segment]);
+
+  const totalPages = Math.max(1, Math.ceil((payload?.total ?? 0) / pageSize));
+  const changePage = (next: number) => setPage(Math.min(totalPages, Math.max(1, next)));
+  const reset = () => { setQuery(''); setExchange('all'); setSegment('all'); setCategory('all'); setInstrumentType(''); setPage(1); };
+  const updateFilter = (setter: (value: string) => void, value: string) => { setter(value); setPage(1); };
+  const segments = payload?.availableSegments ?? ['BCD_FO', 'BSE_EQ', 'BSE_FO', 'BSE_INDEX', 'NCD_FO', 'NSE_COM', 'NSE_EQ', 'NSE_FO', 'NSE_INDEX'];
+  const categories = payload?.availableCategories ?? ['bond', 'commodity', 'currency', 'derivative', 'equity', 'etf', 'index', 'mutual_fund', 'other'];
+
+  return <>
+    <SectionHeader title="All Instruments" icon="🗂️" description="Literal NSE/BSE instrument master · equities, funds, bonds, indexes, futures/options, currency and commodity contracts · 50 rows per page" />
+    <div className="mm-control-card">
+      <div className="mm-control-row"><label>Search symbol, name or ISIN<input value={query} onChange={event => updateFilter(setQuery, event.target.value)} placeholder="RELIANCE, NIFTY, ETF, ISIN…" /></label><label>Exchange<select value={exchange} onChange={event => updateFilter(setExchange, event.target.value)}><option value="all">NSE + BSE</option><option value="NSE">NSE</option><option value="BSE">BSE</option></select></label><label>Segment<select value={segment} onChange={event => updateFilter(setSegment, event.target.value)}><option value="all">All segments</option>{segments.map(value => <option key={value} value={value}>{value}</option>)}</select></label></div>
+      <div className="mm-control-row"><label>Instrument class<select value={category} onChange={event => updateFilter(setCategory, event.target.value)}><option value="all">All classes</option>{categories.map(value => <option key={value} value={value}>{formatInstrumentClass(value)}</option>)}</select></label><label>Instrument type<input value={instrumentType} onChange={event => updateFilter(setInstrumentType, event.target.value)} placeholder="EQ, FUT, CE, PE…" /></label></div>
+      <div className="mm-control-actions"><button type="button" className="mm-secondary-button" onClick={reset}>Reset filters</button><span className="mm-filter-count">{payload?.total ?? '—'} matching instruments · catalog {payload?.catalogCount ?? '—'}</span></div>
+    </div>
+    {status === 'loading' && <div className="mm-screener-status loading">◌ Loading the literal NSE/BSE instrument master…</div>}
+    {status === 'error' && <div className="mm-screener-status error">⚠ {error}</div>}
+    {status === 'ready' && payload && <>
+      <div className="mm-stat-row"><StatCard label="Catalog" value={payload.catalogCount.toLocaleString('en-IN')} subtitle="Every public master row" tone="accent" /><StatCard label="Matching" value={payload.total.toLocaleString('en-IN')} subtitle={`${payload.exchange === 'ALL' ? 'NSE + BSE' : payload.exchange} · ${payload.category === 'all' ? 'all classes' : formatInstrumentClass(payload.category)}`} tone="blue" /><StatCard label="Page" value={`${payload.page}/${totalPages}`} subtitle={`${payload.count} rows shown`} tone="teal" /><StatCard label="Quote mode" value={payload.isLive ? 'LIVE' : 'LIST'} subtitle={payload.isLive ? 'Visible page quoted' : 'Connect Upstox for LTP'} tone="green" /></div>
+      <div className="mm-inline-disclaimer">ℹ️ This view does not merge cross-listed or derivative contracts. Each exchange instrument key remains a separate row, with expiry, strike and lot size shown when the public master provides them.</div>
+      <AllInstrumentsTable rows={payload.rows} />
+      <div className="mm-pagination"><button type="button" className="mm-secondary-button" disabled={payload.page <= 1} onClick={() => changePage(payload.page - 1)}>‹ Previous</button><span>Page {payload.page} of {totalPages}</span><button type="button" className="mm-secondary-button" disabled={payload.page >= totalPages} onClick={() => changePage(payload.page + 1)}>Next ›</button></div>
+    </>}
+  </>;
+}
+
 function SectorScreener({ stocks, onSelect, onRefresh, refreshing }: { stocks: Stock[]; onSelect: (stock: Stock) => void; onRefresh: () => Promise<void>; refreshing: boolean }) {
   const [sector, setSector] = useState('banking_all');
   const [strategy, setStrategy] = useState('all');
@@ -695,7 +839,7 @@ function GenericScreener({ view, stocks, onSelect, onRefresh, refreshing }: { vi
     <div className="mm-filter-bar"><label>Search<input value={query} onChange={event => setQuery(event.target.value)} placeholder="Symbol or company name" /></label><label>Market Cap<select value={cap} onChange={event => setCap(event.target.value)}><option value="all">All Caps</option><option value="large">Large Cap</option><option value="mid">Mid Cap</option><option value="small">Small Cap</option><option value="micro">Micro Cap</option></select></label><span className="mm-filter-count">{activeCount} stocks found · {copy.title} API rules</span></div>
     <div className="mm-stat-row"><StatCard label="Stocks Found" value={activeCount} subtitle="Sorted by score" tone="accent" /><StatCard label="Avg Score" value={`${rows.length ? Math.round(rows.reduce((sum, stock) => sum + stock.score, 0) / rows.length) : 0}/100`} subtitle="Signal strength" tone="blue" /><StatCard label="Bullish" value={rows.filter(row => row.signal.includes('BULL')).length} subtitle="Active signals" tone="green" /><StatCard label="Risk" value="Review" subtitle="Validate independently" tone="amber" /></div>
     <div className="mm-inline-disclaimer">⚠️ Signals are technical readings for research only. They are not recommendations to buy, sell or hold securities.</div>
-    <StockTable rows={rows.slice(0, view === 'multibagger' ? 6 : 12)} onSelect={onSelect} />
+    <StockTable rows={rows} onSelect={onSelect} />
   </>;
 }
 
@@ -708,7 +852,7 @@ function StockAnalyzer({ stocks, onSelect }: { stocks: Stock[]; onSelect: (stock
     if (trimmed.length < 2) { setSuggestions([]); return; }
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      void requestMoneyMind<{ rows: Array<Stock | UniverseRow> }>(`/api/moneymind/search?q=${encodeURIComponent(trimmed)}`, controller.signal)
+       void requestMoneyMind<{ rows: Array<Stock | UniverseRow> }>(`/api/moneymind/research/search?q=${encodeURIComponent(trimmed)}`, controller.signal)
         .then(payload => setSuggestions(payload.rows.slice(0, 5)))
         .catch(cause => {
           if (!(cause instanceof DOMException && cause.name === 'AbortError')) {
@@ -722,14 +866,37 @@ function StockAnalyzer({ stocks, onSelect }: { stocks: Stock[]; onSelect: (stock
     if (stock) { setSelected(stock); setQuery(stock.symbol); }
   };
   return <>
-    <SectionHeader title="Stock Analyzer" icon="🔬" description="7000+ NSE & BSE stocks · search by company name or symbol · technical + strategy signals" />
+    <SectionHeader title="Stock Analyzer" icon="🔬" description="Broad NSE research universe · verified public technical indicators + fundamental fields · search by company name or symbol" />
     <div className="mm-analyzer-search"><div className="mm-autocomplete"><input value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') analyze(); }} placeholder="Type 3+ chars: name or symbol…" /><div className="mm-suggestions">{suggestions.map(stock => <button type="button" key={stock.symbol} onClick={() => analyze(stock)}><strong>{stock.symbol}</strong><span>{stock.name}</span></button>)}</div></div><button type="button" className="mm-primary-button" onClick={() => analyze()}>▶ Analyze</button><span>🔍 Search by name or symbol · e.g. “Reli” or “Tata Motors”</span></div>
-     {!selected ? <div className="mm-empty-state large">Enter a stock symbol or company name above and click Analyze</div> : 'score' in selected ? <AnalyzerResult stock={selected} onSelect={onSelect} /> : <UniverseAnalyzerResult row={selected} />}
+      {!selected ? <div className="mm-empty-state large">Enter a stock symbol or company name above and click Analyze</div> : 'score' in selected ? <><AnalyzerResult stock={selected} onSelect={onSelect} /><ResearchEvidenceCard stock={selected} /><FundamentalsCard fundamentals={selected.fundamentals} /></> : <UniverseAnalyzerResult row={selected} />}
   </>;
 }
 
 function UniverseAnalyzerResult({ row }: { row: UniverseRow }) {
-  return <div className="mm-analyzer-result"><div className="mm-action-banner neutral"><div><div className="mm-eyebrow">INSTRUMENT DIRECTORY RESULT</div><div className="mm-action">QUOTE READY</div><div>{row.symbol} · {row.name} · {row.exchanges.join(' / ')}</div></div><div className="mm-confidence"><strong>{row.isLive ? 'LIVE' : 'LIST'}</strong><span>Data mode</span></div></div><div className="mm-price-row"><div><span>PRICE</span><strong>₹{formatNumber(row.price)}</strong></div><div><span>1D CHANGE</span><strong className={toneFor(row.change ?? 0)}>{formatPercent(row.change)}</strong></div><div><span>EXCHANGE</span><strong>{row.exchanges.join(' / ')}</strong></div><div><span>INSTRUMENT</span><strong>{row.instrumentType ?? 'EQ'}</strong></div><div><span>ISIN</span><strong>{row.isin ?? '—'}</strong></div></div><div className="mm-inline-disclaimer">This instrument is present in the public NSE/BSE master. Technical indicators, fundamentals and strategy signals are shown only when a verified research dataset is available; they are not fabricated from a symbol list.</div></div>;
+  return <div className="mm-analyzer-result"><div className="mm-action-banner neutral"><div><div className="mm-eyebrow">INSTRUMENT DIRECTORY RESULT</div><div className="mm-action">QUOTE READY</div><div>{row.symbol} · {row.name} · {row.exchanges.join(' / ')}</div></div><div className="mm-confidence"><strong>{row.isLive ? 'LIVE' : 'LIST'}</strong><span>Data mode</span></div></div><div className="mm-price-row"><div><span>PRICE</span><strong>₹{formatNumber(row.price)}</strong></div><div><span>1D CHANGE</span><strong className={toneFor(row.change ?? 0)}>{formatPercent(row.change)}</strong></div><div><span>EXCHANGE</span><strong>{row.exchanges.join(' / ')}</strong></div><div><span>INSTRUMENT</span><strong>{row.instrumentType ?? 'EQ'}</strong></div><div><span>ISIN</span><strong>{row.isin ?? '—'}</strong></div></div><FundamentalsCard /><div className="mm-inline-disclaimer">This instrument is present in the public NSE/BSE master. Technical indicators, fundamentals and strategy signals are shown only when a verified research dataset is available; they are not fabricated from a symbol list.</div></div>;
+}
+
+function FundamentalsCard({ fundamentals }: { fundamentals?: Fundamentals }) {
+  const status = fundamentals?.status ?? 'UNAVAILABLE';
+  const metrics = fundamentals?.metrics ?? {};
+  const entries = Object.entries(metrics);
+  return <div className={`mm-card mm-fundamentals-card ${status.toLowerCase()}`}><div className="mm-card-heading"><h2>Fundamentals</h2><span className="mm-fundamentals-status">{status}</span></div>{entries.length ? <div className="mm-fundamentals-grid">{entries.map(([name, value]) => <div key={name}><span>{name.replaceAll('_', ' ').toUpperCase()}</span><strong>{formatNumber(value)} Cr</strong></div>)}</div> : <p>{fundamentals?.message ?? 'No authorised fundamentals source is connected; financial statement values are withheld rather than inferred from quotes.'}</p>}{fundamentals?.unit && <small>Unit contract: {fundamentals.unit}{fundamentals.source ? ` · Source: ${fundamentals.source}` : ''}</small>}</div>;
+}
+
+function ResearchEvidenceCard({ stock }: { stock: Stock }) {
+  const metrics: Array<[string, string]> = [
+    ['Technical score', stock.technicalScore == null ? '—' : `${stock.technicalScore}/100`],
+    ['Fundamental score', stock.fundamentalScore == null ? '—' : `${stock.fundamentalScore}/100`],
+    ['TradingView rating', stock.technicalRatingLabel ?? '—'],
+    ['P/E', stock.pe == null ? '—' : `${formatNumber(stock.pe, 1)}x`],
+    ['P/B', stock.pb == null ? '—' : `${formatNumber(stock.pb, 2)}x`],
+    ['ROE', stock.roe == null ? '—' : `${formatNumber(stock.roe, 1)}%`],
+    ['Net margin', stock.netMargin == null ? '—' : `${formatNumber(stock.netMargin, 1)}%`],
+    ['Revenue growth', stock.revenueGrowth == null ? '—' : formatPercent(stock.revenueGrowth)],
+    ['Earnings growth', stock.earningsGrowth == null ? '—' : formatPercent(stock.earningsGrowth)],
+    ['Debt / equity', stock.debtToEquity == null ? '—' : formatNumber(stock.debtToEquity, 2)],
+  ];
+  return <div className="mm-card mm-research-card"><div className="mm-card-heading"><h2>Research Evidence</h2><span className="mm-muted">{stock.dataSource ?? 'Public research feed'}</span></div><div className="mm-research-grid">{metrics.map(([label, value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}</div><small>Technical indicators and public fundamental fields are shown separately so a strong quote does not masquerade as a strong business.</small></div>;
 }
 
 function AnalyzerResult({ stock, onSelect }: { stock: Stock; onSelect: (stock: Stock) => void }) {
@@ -814,13 +981,13 @@ function DynamicStockModal({ stock, onClose }: { stock: Stock; onClose: () => vo
     const controller = new AbortController();
     setCurrent(stock);
     setLoading(true);
-    void requestMoneyMind<{ stock: Stock }>(`/api/moneymind/stocks/${encodeURIComponent(stock.symbol)}`, controller.signal)
+    void requestMoneyMind<{ stock: Stock }>(`/api/moneymind/research/stocks/${encodeURIComponent(stock.symbol)}`, controller.signal)
       .then(payload => setCurrent(payload.stock))
       .catch(() => undefined)
       .finally(() => setLoading(false));
     return () => controller.abort();
   }, [stock]);
-  return <div className="mm-modal-backdrop"><div className="mm-modal mm-stock-modal" role="dialog" aria-modal="true"><button type="button" className="mm-modal-close" onClick={onClose}>✕</button><div className="mm-stock-modal-title">{current.symbol}</div><p className="mm-modal-subtitle">{current.name} · {current.industry}</p>{loading && <div className="mm-modal-loading">Refreshing stock details from API…</div>}<div className="mm-detail-grid"><div><span>PRICE</span><strong>₹{formatNumber(current.price)}</strong></div><div><span>SIGNAL</span><strong>{current.signal}</strong></div><div><span>SCORE</span><strong>{current.score}/100</strong></div><div><span>1D CHANGE</span><strong className={toneFor(current.change)}>{formatPercent(current.change)}</strong></div><div><span>RSI</span><strong>{formatNumber(current.rsi, 1)}</strong></div><div><span>ADX</span><strong>{formatNumber(current.adx, 1)}</strong></div><div><span>ROE</span><strong>{formatNumber(current.roe, 1)}%</strong></div><div><span>REVENUE GROWTH</span><strong>{formatPercent(current.revenueGrowth)}</strong></div></div><div className="mm-modal-levels"><div><span>STOP LOSS</span><strong>₹{formatNumber(current.stopLoss)}</strong></div><div><span>TARGET</span><strong>₹{formatNumber(current.target)}</strong></div></div><div className="mm-inline-disclaimer">API-backed local research snapshot. Verify prices, fundamentals and suitability independently.</div></div></div>;
+  return <div className="mm-modal-backdrop"><div className="mm-modal mm-stock-modal" role="dialog" aria-modal="true"><button type="button" className="mm-modal-close" onClick={onClose}>✕</button><div className="mm-stock-modal-title">{current.symbol}</div><p className="mm-modal-subtitle">{current.name} · {current.industry}</p>{loading && <div className="mm-modal-loading">Refreshing stock details from API…</div>}<div className="mm-detail-grid"><div><span>PRICE</span><strong>₹{formatNumber(current.price)}</strong></div><div><span>SIGNAL</span><strong>{current.signal}</strong></div><div><span>SCORE</span><strong>{current.score}/100</strong></div><div><span>1D CHANGE</span><strong className={toneFor(current.change)}>{formatPercent(current.change)}</strong></div><div><span>RSI</span><strong>{formatNumber(current.rsi, 1)}</strong></div><div><span>ADX</span><strong>{formatNumber(current.adx, 1)}</strong></div><div><span>ROE</span><strong>{formatNumber(current.roe, 1)}%</strong></div><div><span>REVENUE GROWTH</span><strong>{formatPercent(current.revenueGrowth)}</strong></div></div><div className="mm-modal-levels"><div><span>STOP LOSS</span><strong>₹{formatNumber(current.stopLoss)}</strong></div><div><span>TARGET</span><strong>₹{formatNumber(current.target)}</strong></div></div><FundamentalsCard fundamentals={current.fundamentals} /><div className="mm-inline-disclaimer">API-backed local research snapshot. Verify prices, fundamentals and suitability independently.</div></div></div>;
 }
 
 function DataFeedBanner({ status, error, market, onRetry, onConnect }: { status: FeedStatus; error: string; market: MarketSnapshot | null; onRetry: () => void; onConnect: () => void }) {
@@ -832,6 +999,7 @@ function DataFeedBanner({ status, error, market, onRetry, onConnect }: { status:
 function ViewRenderer({ view, stocks, market, onSelect, watchlist, onWatchlistChange, username, onRefresh, refreshing, onStateChange }: { view: ViewId; stocks: Stock[]; market: MarketSnapshot | null; onSelect: (stock: Stock) => void; watchlist: string[]; onWatchlistChange: (symbols: string[]) => void; username: string; onRefresh: () => Promise<void>; refreshing: boolean; onStateChange: () => void }) {
   if (view === 'sector_screener') return <SectorScreener stocks={stocks} onSelect={onSelect} onRefresh={onRefresh} refreshing={refreshing} />;
   if (view === 'universe') return <UniverseView />;
+  if (view === 'all_instruments') return <AllInstrumentsView />;
   if (view === 'analyzer') return <StockAnalyzer stocks={stocks} onSelect={onSelect} />;
   if (view === 'options') return <OptionChainPanel />;
   if (view === 'portfolio') return <PortfolioView />;
@@ -876,8 +1044,11 @@ function Dashboard({ username, onLogout }: { username: string; onLogout: () => v
     setFeedStatus(current => current === 'ready' ? current : 'loading');
     setFeedError('');
     try {
-      const snapshot = await requestMoneyMind<DashboardSnapshot>('/api/moneymind/dashboard');
-      setStocks(snapshot.stocks);
+      const [snapshot, research] = await Promise.all([
+        requestMoneyMind<DashboardSnapshot>('/api/moneymind/dashboard'),
+        requestMoneyMind<ScreenerPayload>('/api/moneymind/research/screener?view=universe'),
+      ]);
+      setStocks(research.rows.length ? research.rows : snapshot.stocks);
       setMarket(snapshot.market);
       setFeedStatus('ready');
     } catch (cause) {

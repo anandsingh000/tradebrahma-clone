@@ -14,6 +14,7 @@ import gzip
 import json
 import time
 from collections.abc import Iterable
+from datetime import datetime, timezone
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -45,6 +46,8 @@ NON_STOCK_NAME_MARKERS = (
 )
 
 _universe: list[dict] | None = None
+_all_instruments: list[dict] | None = None
+_masters: tuple[list[dict], list[dict]] | None = None
 _loaded_at = 0.0
 _lock = asyncio.Lock()
 
@@ -105,6 +108,146 @@ def _record(item: dict, exchange: str) -> dict | None:
     }
 
 
+ETF_NAME_MARKERS = ("ETF", "EXCHANGE TRADED FUND")
+BOND_NAME_MARKERS = (
+    "BOND",
+    "DEBENTURE",
+    "NCD",
+    "GILT",
+    "TREASURY",
+    "SOVEREIGN",
+    "G-SEC",
+    "G SEC",
+    "SDL",
+    "GOVT",
+)
+BOND_INSTRUMENT_TYPES = frozenset({"SG", "GS", "TB", "GB", "GSEC", "NCD"})
+
+
+def _finite_number(value: object) -> float | None:
+    try:
+        number = float(str(value))
+    except (TypeError, ValueError):
+        return None
+    return number if number == number and number not in {float("inf"), float("-inf")} else None
+
+
+def _expiry_date(value: object) -> str | None:
+    number = _finite_number(value)
+    if number is None or number <= 0:
+        return None
+    # Upstox exchange masters use epoch milliseconds for expiry timestamps.
+    try:
+        return datetime.fromtimestamp(number / 1000, tz=timezone.utc).date().isoformat()
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def instrument_class(item: dict, exchange: str) -> str:
+    """Classify a master row without dropping any instrument identity."""
+
+    segment = str(item.get("segment") or "").upper()
+    instrument_type = str(item.get("instrument_type") or "").upper()
+    name = str(item.get("name") or item.get("short_name") or "").upper()
+    trading_symbol = str(item.get("trading_symbol") or "").upper()
+    isin = str(item.get("isin") or "").upper()
+    searchable_name = f"{name} {trading_symbol}"
+
+    if segment.endswith("_INDEX") or instrument_type == "INDEX":
+        return "index"
+    if segment in {"NSE_COM"}:
+        return "commodity"
+    if segment in {"NCD_FO", "BCD_FO"}:
+        return "currency"
+    if segment.endswith("_FO"):
+        return "derivative"
+    if segment.endswith("_EQ"):
+        if any(marker in searchable_name for marker in ETF_NAME_MARKERS):
+            return "etf"
+        if isin.startswith("INF") or "MUTUAL FUND" in searchable_name:
+            return "mutual_fund"
+        if instrument_type in BOND_INSTRUMENT_TYPES or any(marker in searchable_name for marker in BOND_NAME_MARKERS):
+            return "bond"
+        return "equity"
+    return "other"
+
+
+def _all_instrument_record(item: dict, exchange: str) -> dict | None:
+    instrument_key = str(item.get("instrument_key") or "").strip()
+    if not instrument_key:
+        return None
+    symbol = str(
+        item.get("trading_symbol")
+        or item.get("asset_symbol")
+        or item.get("short_name")
+        or item.get("name")
+        or instrument_key
+    ).strip().upper()
+    if not symbol:
+        return None
+    segment = str(item.get("segment") or f"{exchange}_OTHER").strip().upper()
+    expiry = _finite_number(item.get("expiry"))
+    if expiry is not None and expiry <= 0:
+        expiry = None
+    strike_price = _finite_number(item.get("strike_price"))
+    if strike_price is not None and strike_price <= 0:
+        strike_price = None
+    lot_size = _finite_number(item.get("lot_size"))
+    minimum_lot = _finite_number(item.get("minimum_lot"))
+    tick_size = _finite_number(item.get("tick_size"))
+    qty_multiplier = _finite_number(item.get("qty_multiplier"))
+    return {
+        "symbol": symbol,
+        "name": str(item.get("name") or item.get("short_name") or symbol).strip(),
+        "exchange": str(item.get("exchange") or exchange).strip().upper(),
+        "exchanges": [str(item.get("exchange") or exchange).strip().upper()],
+        "isin": str(item.get("isin") or "").strip() or None,
+        "instrumentKey": instrument_key,
+        "instrumentType": str(item.get("instrument_type") or "").strip().upper() or None,
+        "instrumentClass": instrument_class(item, exchange),
+        "segment": segment,
+        "assetType": str(item.get("asset_type") or "").strip().upper() or None,
+        "underlyingType": str(item.get("underlying_type") or "").strip().upper() or None,
+        "underlyingSymbol": str(item.get("underlying_symbol") or "").strip().upper() or None,
+        "underlyingKey": str(item.get("underlying_key") or "").strip() or None,
+        "expiry": int(expiry) if expiry is not None and expiry.is_integer() else expiry,
+        "expiryDate": _expiry_date(expiry),
+        "strikePrice": strike_price,
+        "lotSize": lot_size,
+        "minimumLot": minimum_lot,
+        "tickSize": tick_size,
+        "qtyMultiplier": qty_multiplier,
+        "weekly": bool(item.get("weekly")) if item.get("weekly") is not None else None,
+        "securityType": str(item.get("security_type") or "").strip().upper() or None,
+        "exchangeToken": str(item.get("exchange_token") or "").strip() or None,
+        "priceQuoteUnit": str(item.get("price_quote_unit") or "").strip() or None,
+    }
+
+
+def build_all_instruments(nse_items: Iterable[dict], bse_items: Iterable[dict]) -> list[dict]:
+    """Return every valid NSE/BSE master row without cross-listing merges."""
+
+    result: list[dict] = []
+    for exchange, items in (("NSE", nse_items), ("BSE", bse_items)):
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            record = _all_instrument_record(item, exchange)
+            if record is not None:
+                result.append(record)
+    result.sort(
+        key=lambda item: (
+            item["exchange"],
+            item["segment"],
+            item["symbol"],
+            item["expiryDate"] or "",
+            item["strikePrice"] if item["strikePrice"] is not None else -1,
+            item["instrumentKey"],
+        )
+    )
+    return result
+
+
 def build_universe(nse_items: Iterable[dict], bse_items: Iterable[dict]) -> list[dict]:
     """Normalise the two exchange masters and merge duplicate ISINs.
 
@@ -157,20 +300,45 @@ async def load_universe(*, force: bool = False) -> list[dict]:
     now = time.monotonic()
     if _universe is not None and not force and now - _loaded_at < UNIVERSE_TTL_SECONDS:
         return _universe
+    nse_items, bse_items = await load_instrument_masters(force=force)
+    built = build_universe(nse_items, bse_items)
+    if not built:
+        raise ValueError("No NSE/BSE equity instruments were found.")
+    _universe = built
+    return _universe
+
+
+async def load_instrument_masters(*, force: bool = False) -> tuple[list[dict], list[dict]]:
+    global _masters, _loaded_at, _universe, _all_instruments
+    now = time.monotonic()
+    if _masters is not None and not force and now - _loaded_at < UNIVERSE_TTL_SECONDS:
+        return _masters
     async with _lock:
         now = time.monotonic()
-        if _universe is not None and not force and now - _loaded_at < UNIVERSE_TTL_SECONDS:
-            return _universe
-        nse_items, bse_items = await asyncio.gather(
+        if _masters is not None and not force and now - _loaded_at < UNIVERSE_TTL_SECONDS:
+            return _masters
+        masters = await asyncio.gather(
             asyncio.to_thread(_download_json_gz, NSE_INSTRUMENTS_URL),
             asyncio.to_thread(_download_json_gz, BSE_INSTRUMENTS_URL),
         )
-        built = build_universe(nse_items, bse_items)
-        if not built:
-            raise ValueError("No NSE/BSE equity instruments were found.")
-        _universe = built
+        _masters = (masters[0], masters[1])
         _loaded_at = time.monotonic()
-        return _universe
+        _universe = None
+        _all_instruments = None
+        return _masters
+
+
+async def load_all_instruments(*, force: bool = False) -> list[dict]:
+    global _all_instruments
+    now = time.monotonic()
+    if _all_instruments is not None and not force and _masters is not None and now - _loaded_at < UNIVERSE_TTL_SECONDS:
+        return _all_instruments
+    nse_items, bse_items = await load_instrument_masters(force=force)
+    built = build_all_instruments(nse_items, bse_items)
+    if not built:
+        raise ValueError("No NSE/BSE instruments were found.")
+    _all_instruments = built
+    return _all_instruments
 
 
 def filter_universe(rows: Iterable[dict], query: str = "", exchange: str = "all") -> list[dict]:
@@ -195,7 +363,43 @@ async def search_universe(query: str, limit: int = 25) -> list[dict]:
     return rows[: max(1, min(limit, 100))]
 
 
+def filter_instruments(
+    rows: Iterable[dict],
+    query: str = "",
+    exchange: str = "all",
+    segment: str = "all",
+    instrument_class_filter: str = "all",
+    instrument_type: str = "all",
+) -> list[dict]:
+    needle = query.strip().upper()
+    exchange_filter = exchange.strip().upper()
+    segment_filter = segment.strip().upper()
+    class_filter = instrument_class_filter.strip().lower()
+    type_filter = instrument_type.strip().upper()
+    result: list[dict] = []
+    for row in rows:
+        row_exchange = str(row.get("exchange") or "").upper()
+        if exchange_filter not in {"", "ALL"} and row_exchange != exchange_filter:
+            continue
+        if segment_filter not in {"", "ALL"} and str(row.get("segment") or "").upper() != segment_filter:
+            continue
+        if class_filter not in {"", "all"} and str(row.get("instrumentClass") or "").lower() != class_filter:
+            continue
+        if type_filter not in {"", "ALL"} and str(row.get("instrumentType") or "").upper() != type_filter:
+            continue
+        haystack = " ".join(
+            str(row.get(key) or "")
+            for key in ("symbol", "name", "isin", "instrumentKey", "underlyingSymbol")
+        ).upper()
+        if needle and needle not in haystack:
+            continue
+        result.append(dict(row))
+    return result
+
+
 def clear_cache() -> None:
-    global _universe, _loaded_at
+    global _universe, _all_instruments, _masters, _loaded_at
     _universe = None
+    _all_instruments = None
+    _masters = None
     _loaded_at = 0.0

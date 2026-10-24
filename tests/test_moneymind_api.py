@@ -41,6 +41,172 @@ class MoneyMindApiTests(unittest.TestCase):
         self.assertEqual(invalid.status_code, 400)
         self.assertIn("Unknown MoneyMind view", invalid.json()["detail"])
 
+    def test_stock_detail_withholds_unverified_financial_statements(self):
+        response = self.client.get("/api/moneymind/stocks/TCS", headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        fundamentals = response.json()["stock"]["fundamentals"]
+        self.assertEqual(fundamentals["status"], "UNAVAILABLE")
+        self.assertEqual(fundamentals["metrics"], {})
+
+    def test_research_screener_uses_broad_verified_rows(self):
+        rows = [
+            {
+                "symbol": "TCS",
+                "name": "Tata Consultancy Services",
+                "sector": "Technology",
+                "industry": "Software",
+                "marketCap": "Large",
+                "marketCapCr": 120000,
+                "price": 3500,
+                "change": 1.2,
+                "relativeVolume": 1.1,
+                "score": 82,
+                "technicalRating": 0.5,
+                "technicalRatingLabel": "Strong Buy",
+                "technicalScore": 75,
+                "fundamentalScore": 92,
+                "signal": "STRONG BUY",
+                "rsi": 61,
+                "adx": 30,
+                "pe": 25,
+                "roe": 45,
+                "revenueGrowth": 12,
+                "earningsGrowth": 10,
+                "trend": "Uptrend",
+                "strategies": ["long_term", "quality"],
+                "revenueCr": 1000,
+                "netIncomeCr": 250,
+                "freeCashFlowCr": 200,
+                "high52": 3600,
+                "low52": 2800,
+                "fundamentals": {"status": "VERIFIED", "metrics": {"revenue": 1000}, "unit": "INR crore"},
+            },
+            {
+                "symbol": "INFY",
+                "name": "Infosys",
+                "sector": "Technology",
+                "industry": "Software",
+                "marketCap": "Large",
+                "marketCapCr": 90000,
+                "price": 1500,
+                "change": -0.5,
+                "relativeVolume": 0.8,
+                "score": 60,
+                "technicalRating": 0,
+                "technicalRatingLabel": "Neutral",
+                "technicalScore": 50,
+                "fundamentalScore": 75,
+                "signal": "NEUTRAL",
+                "rsi": 48,
+                "adx": 18,
+                "pe": 22,
+                "roe": 30,
+                "revenueGrowth": 5,
+                "earningsGrowth": 3,
+                "trend": "Sideways",
+                "strategies": ["quality"],
+                "revenueCr": 900,
+                "netIncomeCr": 200,
+                "freeCashFlowCr": None,
+                "high52": 1700,
+                "low52": 1200,
+                "fundamentals": {"status": "VERIFIED", "metrics": {"revenue": 900}, "unit": "INR crore"},
+            },
+        ]
+        with patch("backend.main.load_research_universe", return_value=rows):
+            response = self.client.get("/api/moneymind/research/screener?view=long_term", headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["dataSource"], "TRADINGVIEW_PUBLIC_SCANNER")
+        self.assertEqual(payload["universeCount"], 2)
+        self.assertTrue(payload["rows"])
+        self.assertEqual(payload["rows"][0]["fundamentals"]["status"], "VERIFIED")
+
+    def test_research_horizon_views_use_distinct_rules_and_ordering(self):
+        rows = [
+            {
+                "symbol": "MOMENTUM",
+                "name": "Momentum Co",
+                "sector": "Technology",
+                "industry": "Software",
+                "marketCap": "Mid",
+                "marketCapCr": 30000,
+                "price": 120,
+                "change": 3,
+                "relativeVolume": 2.4,
+                "score": 70,
+                "technicalScore": 80,
+                "fundamentalScore": None,
+                "technicalRating": 0.7,
+                "rsi": 60,
+                "sma20": 118,
+                "sma50": None,
+                "sma200": None,
+                "trend": "Sideways",
+                "roe": None,
+                "revenueGrowth": None,
+                "earningsGrowth": None,
+                "strategies": ["technical_buy"],
+            },
+            {
+                "symbol": "SWING",
+                "name": "Swing Co",
+                "sector": "Technology",
+                "industry": "Software",
+                "marketCap": "Mid",
+                "marketCapCr": 30000,
+                "price": 220,
+                "change": 1,
+                "relativeVolume": 1.2,
+                "score": 78,
+                "technicalScore": 78,
+                "fundamentalScore": 78,
+                "technicalRating": 0.35,
+                "rsi": 80,
+                "sma20": 215,
+                "sma50": 205,
+                "sma200": 180,
+                "trend": "Uptrend",
+                "roe": 12,
+                "revenueGrowth": 4,
+                "earningsGrowth": 4,
+                "strategies": ["long_term"],
+            },
+            {
+                "symbol": "POSITION",
+                "name": "Position Co",
+                "sector": "Technology",
+                "industry": "Software",
+                "marketCap": "Large",
+                "marketCapCr": 100000,
+                "price": 320,
+                "change": 0.2,
+                "relativeVolume": 0.8,
+                "score": 82,
+                "technicalScore": 72,
+                "fundamentalScore": 96,
+                "technicalRating": 0.15,
+                "rsi": 52,
+                "sma20": 315,
+                "sma50": 300,
+                "sma200": 250,
+                "trend": "Uptrend",
+                "roe": 22,
+                "revenueGrowth": 18,
+                "earningsGrowth": 15,
+                "strategies": ["long_term", "quality", "growth"],
+            },
+        ]
+        for row in rows:
+            row.update({"revenueCr": None, "netIncomeCr": None, "freeCashFlowCr": None})
+        with patch("backend.main.load_research_universe", return_value=rows):
+            ten = self.client.get("/api/moneymind/research/screener?view=period_10", headers=self.headers).json()
+            twenty = self.client.get("/api/moneymind/research/screener?view=period_20", headers=self.headers).json()
+            thirty = self.client.get("/api/moneymind/research/screener?view=period_30", headers=self.headers).json()
+        self.assertEqual([row["symbol"] for row in ten["rows"]], ["MOMENTUM"])
+        self.assertEqual([row["symbol"] for row in twenty["rows"]], ["POSITION", "SWING"])
+        self.assertEqual([row["symbol"] for row in thirty["rows"]], ["POSITION"])
+
     def test_sector_and_most_traded_views_are_server_filtered(self):
         sector = self.client.get(
             "/api/moneymind/screener",
@@ -78,6 +244,47 @@ class MoneyMindApiTests(unittest.TestCase):
         self.assertEqual(payload["total"], 2)
         self.assertEqual(payload["page"], 2)
         self.assertEqual(payload["rows"][0]["symbol"], "BBB")
+
+    def test_all_instruments_endpoint_filters_without_merging_contracts(self):
+        rows = [
+            {
+                "symbol": "NIFTY 25000 CE 30 OCT 26",
+                "name": "NIFTY",
+                "exchange": "NSE",
+                "exchanges": ["NSE"],
+                "isin": None,
+                "instrumentKey": "NSE_FO|1",
+                "instrumentType": "CE",
+                "instrumentClass": "derivative",
+                "segment": "NSE_FO",
+                "strikePrice": 25000,
+                "lotSize": 75,
+                "expiryDate": "2026-10-30",
+            },
+            {
+                "symbol": "ACME",
+                "name": "Acme Limited",
+                "exchange": "BSE",
+                "exchanges": ["BSE"],
+                "isin": "INE1",
+                "instrumentKey": "BSE_EQ|INE1",
+                "instrumentType": "B",
+                "instrumentClass": "equity",
+                "segment": "BSE_EQ",
+            },
+        ]
+        with patch("backend.main.load_all_instruments", return_value=rows):
+            response = self.client.get("/api/moneymind/instruments?category=derivative&page_size=1", headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["catalogCount"], 2)
+        self.assertEqual(payload["total"], 1)
+        self.assertEqual(payload["rows"][0]["instrumentKey"], "NSE_FO|1")
+        self.assertEqual(payload["rows"][0]["lotSize"], 75)
+        with patch("backend.main.load_all_instruments", return_value=rows):
+            unfiltered = self.client.get("/api/moneymind/instruments?page_size=2", headers=self.headers)
+        self.assertEqual(unfiltered.status_code, 200)
+        self.assertEqual(unfiltered.json()["total"], 2)
 
     def test_server_environment_token_is_auto_configured_without_being_returned(self):
         original = dict(main.LOCAL_ENV)

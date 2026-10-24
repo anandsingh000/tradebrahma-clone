@@ -153,6 +153,34 @@ change; it is not limited to the eight local preview stocks. Upstox quotes are
 requested only for the visible page so a full-universe view does not create
 thousands of quote requests at once.
 
+The **All Instruments** tab is the unmerged catalog at
+`/api/moneymind/instruments`. It preserves every NSE/BSE master row, including
+equity listings, ETFs, mutual funds, bonds, indexes, futures/options, currency
+and commodity contracts. Segment, instrument class, instrument type, expiry,
+strike, underlying and lot-size filters are applied server-side; quotes are
+requested only for the visible page using each row's exact instrument key.
+
+Stock detail responses now include an explicit fundamentals contract. Until an
+authorised statement source is connected, the API returns `UNAVAILABLE` and
+withholds revenue, EBITDA, net income and free-cash-flow values. A future feed
+must provide an explicit unit; ambiguous or absurd values are rejected rather
+than formatted as crores by assumption.
+
+MoneyMind screeners and the Stock Analyzer now use the broad research feed at
+`/api/moneymind/research/screener` and `/api/moneymind/research/stocks/{symbol}`.
+The feed combines the public TradingView scanner for NSE and BSE listings,
+including technical rating, RSI, MACD, ADX, moving averages, volume, valuation,
+margins, growth, leverage and normalized revenue/net-income values. The current
+public scan is dynamic; in local verification on October 24, 2026 it returned
+5,465 deduplicated research rows rather than the eight-row local preview.
+
+The implementation was informed by the MIT-licensed `ashu017/screener-mcp`
+and `afthabvp/indian-market-mcp` projects and the public architecture of
+`Suraj2553/india-stock-dashboard`. Their code was not copied into this project;
+the compatible data contracts were reimplemented locally with explicit source
+and failure labels. Screener-style statement values remain separate from
+technical ratings, so unavailable metrics are shown as `—` rather than inferred.
+
 The MoneyMind navigation also exposes the existing **Options Workspace**. It
 is deliberately labelled as a local snapshot tool: it imports user-provided or
 licensed CSV/JSON chains, shows Monthly Option Chain and PE–CE Difference tabs,

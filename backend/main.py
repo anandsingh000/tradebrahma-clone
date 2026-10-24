@@ -20,7 +20,9 @@ try:
     from .storage import Storage
     from .tradebrahma_adapter import TradeBrahmaAdapter, TradeBrahmaConfigurationError, TradeBrahmaUpstreamError
     from .tools import catalog
-    from .instrument_universe import filter_universe, load_universe, search_universe
+    from .fundamentals import unavailable_fundamentals
+    from .instrument_universe import filter_instruments, filter_universe, load_all_instruments, load_universe, search_universe
+    from .research_engine import find_research_stock, load_research_universe, research_stocks, research_snapshot
     from .moneymind import MARKET_INDEX_LABELS, apply_live_market_quotes, apply_live_quotes, dashboard_snapshot, market_snapshot, search as moneymind_search, stock as moneymind_stock, stocks as moneymind_stocks, universe_symbols
     from .upstox_analytics import UpstoxAnalyticsData
 except ImportError:  # ``py backend/main.py`` from the project root
@@ -32,7 +34,9 @@ except ImportError:  # ``py backend/main.py`` from the project root
     from backend.storage import Storage
     from backend.tradebrahma_adapter import TradeBrahmaAdapter, TradeBrahmaConfigurationError, TradeBrahmaUpstreamError
     from backend.tools import catalog
-    from backend.instrument_universe import filter_universe, load_universe, search_universe
+    from backend.fundamentals import unavailable_fundamentals
+    from backend.instrument_universe import filter_instruments, filter_universe, load_all_instruments, load_universe, search_universe
+    from backend.research_engine import find_research_stock, load_research_universe, research_stocks, research_snapshot
     from backend.moneymind import MARKET_INDEX_LABELS, apply_live_market_quotes, apply_live_quotes, dashboard_snapshot, market_snapshot, search as moneymind_search, stock as moneymind_stock, stocks as moneymind_stocks, universe_symbols
     from backend.upstox_analytics import UpstoxAnalyticsData
 
@@ -281,6 +285,34 @@ async def enrich_moneymind(
         return rows, market, upstox_analytics.public_state(), str(exc)
 
 
+async def enrich_instrument_rows(rows: list[dict]) -> tuple[list[dict], dict, str | None]:
+    """Overlay visible-page quotes using each row's exact instrument key."""
+
+    state = ensure_server_upstox_token()
+    result = [dict(row) | {"isLive": False} for row in rows]
+    if state["status"] == "NOT_CONNECTED" or not rows:
+        return result, state, None
+    try:
+        keys = list(dict.fromkeys(str(row.get("instrumentKey") or "").strip() for row in rows if row.get("instrumentKey")))
+        live = await upstox_analytics.refresh(keys, [], {key: key for key in keys})
+        for row in result:
+            key = str(row.get("instrumentKey") or "").strip().upper()
+            quote = live["stocks"].get(key)
+            if not quote:
+                continue
+            row["isLive"] = True
+            row["price"] = quote.get("ltp")
+            row["change"] = quote.get("changePercent")
+            row["liveVolume"] = quote.get("volume")
+            row["quoteReceivedAt"] = quote.get("receivedAt")
+            row["previousClose"] = quote.get("previousClose")
+            row["yearHigh"] = quote.get("yearHigh")
+            row["yearLow"] = quote.get("yearLow")
+        return result, upstox_analytics.public_state(), None
+    except ValueError as exc:
+        return result, upstox_analytics.public_state(), str(exc)
+
+
 def mark_moneymind_source(payload: dict, state: dict, error: str | None = None, *, has_live_data: bool = False) -> dict:
     """Add a truthful source marker to a MoneyMind response."""
 
@@ -470,6 +502,81 @@ async def api_moneymind_search(q: str = Query("", max_length=80)):
     return payload
 
 
+@app.get("/api/moneymind/research/screener")
+async def api_moneymind_research_screener(
+    view: str = Query("sector_screener", min_length=1, max_length=64),
+    query: str = Query("", max_length=80),
+    cap: str = Query("all", max_length=16),
+    sector: str = Query("all", max_length=32),
+    strategy: str = Query("all", max_length=32),
+):
+    try:
+        universe = await load_research_universe()
+    except Exception as exc:
+        return JSONResponse({"detail": f"Research provider unavailable: {exc}"}, status_code=503)
+    if not universe:
+        return JSONResponse({"detail": "Research provider returned no verified rows."}, status_code=503)
+    rows = research_stocks(universe, view=view, query=query, cap=cap, sector=sector, strategy=strategy)
+    payload = {
+        "view": view,
+        "rows": rows,
+        "count": len(rows),
+        "universeCount": len(universe),
+        "lastUpdated": market_snapshot()["lastUpdated"],
+        "dataSource": "TRADINGVIEW_PUBLIC_SCANNER",
+        "researchStatus": "VERIFIED_PUBLIC_SCANNER_FIELDS",
+        "isLive": False,
+        "liveError": None,
+        "message": "Technical ratings, indicators and public fundamental fields are loaded across the broad NSE research universe.",
+    }
+    return payload
+
+
+@app.get("/api/moneymind/research/search")
+async def api_moneymind_research_search(q: str = Query("", min_length=2, max_length=80)):
+    try:
+        universe = await load_research_universe()
+    except Exception as exc:
+        return JSONResponse({"detail": f"Research provider unavailable: {exc}"}, status_code=503)
+    rows = research_stocks(universe, view="analyzer", query=q)[:25]
+    return {
+        "query": q,
+        "rows": rows,
+        "count": len(rows),
+        "universeCount": len(universe),
+        "dataSource": "TRADINGVIEW_PUBLIC_SCANNER",
+        "researchStatus": "VERIFIED_PUBLIC_SCANNER_FIELDS",
+    }
+
+
+@app.get("/api/moneymind/research/stocks/{symbol}")
+async def api_moneymind_research_stock(symbol: str):
+    try:
+        universe = await load_research_universe()
+    except Exception as exc:
+        return JSONResponse({"detail": f"Research provider unavailable: {exc}"}, status_code=503)
+    row = find_research_stock(universe, symbol)
+    if row is not None:
+        return {
+            "stock": row,
+            "lastUpdated": market_snapshot()["lastUpdated"],
+            "dataSource": "TRADINGVIEW_PUBLIC_SCANNER",
+            "researchStatus": "VERIFIED_PUBLIC_SCANNER_FIELDS",
+            "isLive": False,
+        }
+    fallback = moneymind_stock(symbol)
+    if fallback is None:
+        return JSONResponse({"detail": "Stock not found"}, status_code=404)
+    fallback["fundamentals"] = unavailable_fundamentals()
+    return {
+        "stock": fallback,
+        "lastUpdated": market_snapshot()["lastUpdated"],
+        "dataSource": "LOCAL_CLEAN_ROOM_DATASET",
+        "researchStatus": "UNAVAILABLE",
+        "isLive": False,
+    }
+
+
 @app.get("/api/moneymind/universe")
 async def api_moneymind_universe(
     q: str = Query("", max_length=80),
@@ -507,6 +614,50 @@ async def api_moneymind_universe(
     return payload
 
 
+@app.get("/api/moneymind/instruments")
+async def api_moneymind_instruments(
+    q: str = Query("", max_length=100),
+    exchange: str = Query("all", max_length=8),
+    segment: str = Query("all", max_length=24),
+    category: str = Query("all", max_length=24),
+    instrument_type: str = Query("all", max_length=16),
+    page: int = Query(1, ge=1, le=10_000),
+    page_size: int = Query(50, ge=1, le=100),
+):
+    try:
+        catalog = await load_all_instruments()
+    except ValueError as exc:
+        return JSONResponse({"detail": str(exc), "rows": [], "count": 0, "total": 0}, status_code=503)
+    filtered = filter_instruments(catalog, q, exchange, segment, category, instrument_type)
+    total = len(filtered)
+    start = (page - 1) * page_size
+    visible = filtered[start : start + page_size]
+    rows, state, error = await enrich_instrument_rows(visible)
+    payload = {
+        "query": q,
+        "exchange": exchange.upper(),
+        "segment": segment.upper(),
+        "category": category.lower(),
+        "instrumentType": instrument_type.upper(),
+        "rows": rows,
+        "count": len(rows),
+        "total": total,
+        "page": page,
+        "pageSize": page_size,
+        "catalogCount": len(catalog),
+        "availableSegments": sorted({str(row.get("segment")) for row in catalog if row.get("segment")}),
+        "availableCategories": sorted({str(row.get("instrumentClass")) for row in catalog if row.get("instrumentClass")}),
+        "lastUpdated": market_snapshot()["lastUpdated"],
+        "dataSource": "UPSTOX_PUBLIC_INSTRUMENT_MASTER",
+        "isLive": False,
+    }
+    payload = mark_moneymind_source(payload, state, error, has_live_data=any(row.get("isLive") for row in rows))
+    if not error and state.get("status") == "CONNECTED" and payload["isLive"]:
+        payload["dataSource"] = "UPSTOX_ANALYTICS_LIVE_QUOTES_PLUS_PUBLIC_INSTRUMENT_MASTER"
+        payload["lastUpdated"] = state.get("lastUpdate") or payload["lastUpdated"]
+    return payload
+
+
 @app.get("/api/moneymind/stocks/{symbol}")
 async def api_moneymind_stock(symbol: str):
     row = moneymind_stock(symbol)
@@ -519,6 +670,7 @@ async def api_moneymind_stock(symbol: str):
     if row is None:
         return JSONResponse({"detail": "Stock not found"}, status_code=404)
     rows, _, state, error = await enrich_moneymind([row])
+    rows[0]["fundamentals"] = unavailable_fundamentals()
     payload = {
         "stock": rows[0],
         "lastUpdated": market_snapshot()["lastUpdated"],
