@@ -23,6 +23,7 @@ UPSTOX_INSTRUMENT_SEARCH_URL = "https://api.upstox.com/v2/instruments/search"
 UPSTOX_FULL_QUOTES_URL = "https://api.upstox.com/v3/market-quote/quotes"
 MAX_TOKEN_LENGTH = 8192
 QUOTE_CACHE_SECONDS = 15.0
+UPSTOX_USER_AGENT = "tradebrahma-clone/1.0"
 
 INDEX_KEYS = {
     "NIFTY 50": "NSE_INDEX|Nifty 50",
@@ -62,14 +63,36 @@ def _get_json(url: str, token: str) -> dict:
             "Authorization": f"Bearer {token}",
             "Accept": "application/json",
             "Content-Type": "application/json",
+            # Upstox is protected by a CDN that blocks urllib's default
+            # Python-urllib user agent before it reaches token validation.
+            "User-Agent": UPSTOX_USER_AGENT,
         },
     )
     try:
         with urlopen(request, timeout=15) as response:
             payload = json.loads(response.read(20_000_000))
     except HTTPError as exc:
+        detail = ""
+        decoded: dict = {}
+        try:
+            raw_error = exc.read(100_000)
+            parsed_error = json.loads(raw_error.decode("utf-8", "replace"))
+            if isinstance(parsed_error, dict):
+                decoded = parsed_error
+                errors = decoded.get("errors")
+                first_error = errors[0] if isinstance(errors, list) and errors else None
+                if isinstance(first_error, dict):
+                    detail = str(first_error.get("message") or first_error.get("errorCode") or "").strip()
+                detail = detail or str(decoded.get("detail") or decoded.get("message") or "").strip()
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            pass
+        error_name = str(decoded.get("error_name") or "")
+        error_code = str(decoded.get("error_code") or "")
+        if "browser_signature_banned" in f"{detail} {error_name}".lower() or error_code == "1010":
+            raise ValueError("Upstox blocked the request before token validation. Retry the connection.") from exc
         if exc.code in {401, 403}:
-            raise ValueError("Upstox rejected the Analytics Token. Generate a fresh token and retry.") from exc
+            suffix = f" ({detail})" if detail else ""
+            raise ValueError(f"Upstox rejected the Analytics Token{suffix}. The token was not changed by this app.") from exc
         raise ValueError(f"Upstox market-data request failed (HTTP {exc.code}).") from exc
     except (URLError, TimeoutError, OSError) as exc:
         raise ValueError("Upstox market-data request failed or timed out. Check internet access.") from exc

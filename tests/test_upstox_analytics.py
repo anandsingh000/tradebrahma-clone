@@ -4,7 +4,10 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
-from backend.upstox_analytics import UpstoxAnalyticsData
+from backend.upstox_analytics import UPSTOX_USER_AGENT, UpstoxAnalyticsData
+
+
+SEEN_HEADERS = {}
 
 
 class _Response:
@@ -23,6 +26,7 @@ class _Response:
 
 def _fake_urlopen(request, timeout=15):
     del timeout
+    SEEN_HEADERS["user_agent"] = request.get_header("User-agent")
     parsed = urlparse(request.full_url)
     query = parse_qs(parsed.query)
     if parsed.path.endswith("/instruments/search"):
@@ -53,6 +57,7 @@ def _fake_urlopen(request, timeout=15):
 
 class UpstoxAnalyticsTests(unittest.TestCase):
     def test_token_is_not_returned_and_quotes_are_normalised(self):
+        SEEN_HEADERS.clear()
         client = UpstoxAnalyticsData()
         state = client.configure("secret-token")
         self.assertNotIn("secret-token", json.dumps(state))
@@ -63,6 +68,7 @@ class UpstoxAnalyticsTests(unittest.TestCase):
         self.assertEqual(result["tickers"]["NIFTY 50"]["ltp"], 23000.0)
         self.assertEqual(client.public_state()["status"], "CONNECTED")
         self.assertEqual(client.public_state()["quoteCount"], 2)
+        self.assertEqual(SEEN_HEADERS["user_agent"], UPSTOX_USER_AGENT)
 
     def test_missing_token_returns_empty_snapshot(self):
         result = asyncio.run(UpstoxAnalyticsData().refresh(["RELIANCE"], []))
