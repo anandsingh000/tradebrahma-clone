@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 
@@ -121,6 +121,48 @@ class MoneyMindApiTests(unittest.TestCase):
         self.assertEqual(payload["universeCount"], 2)
         self.assertTrue(payload["rows"])
         self.assertEqual(payload["rows"][0]["fundamentals"]["status"], "VERIFIED")
+
+    def test_research_stock_detail_includes_detailed_analyzer_sections(self):
+        stock = {
+            "symbol": "TCS",
+            "name": "Tata Consultancy Services",
+            "sector": "Technology",
+            "industry": "Software",
+            "marketCap": "Large",
+            "score": 80,
+            "signal": "BUY",
+            "price": 3500,
+            "change": 1.2,
+            "pe": 25,
+            "forwardPe": None,
+            "eps": 140,
+            "roe": 40,
+            "revenueGrowth": 12,
+            "earningsGrowth": 10,
+            "rsi": 60,
+            "adx": 30,
+            "volume": 1.5,
+            "trend": "Uptrend",
+            "strategies": ["quality"],
+            "stopLoss": None,
+            "target": None,
+            "high52": 3800,
+            "low52": 2800,
+            "fundamentals": {"status": "VERIFIED", "metrics": {"revenue": 1000}, "unit": "INR crore"},
+        }
+        analysis = {
+            "symbol": "TCS",
+            "technical": {"status": "VERIFIED", "indicators": [{"key": "rsi"}], "movingAverages": [], "strategies": [], "history": []},
+            "financials": {"status": "VERIFIED", "annual": [{"period": "Mar 2026", "revenue": 1000}], "quarterly": [], "metrics": {}},
+            "news": {"status": "VERIFIED", "items": []},
+        }
+        with patch("backend.main.load_research_universe", return_value=[stock]), patch("backend.main.find_research_stock", return_value=stock), patch("backend.main.load_stock_analysis", new=AsyncMock(return_value=analysis)):
+            response = self.client.get("/api/moneymind/research/stocks/TCS", headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["analysis"]["technical"]["status"], "VERIFIED")
+        self.assertEqual(payload["analysis"]["financials"]["annual"][0]["revenue"], 1000)
+        self.assertEqual(payload["analysis"]["news"]["items"], [])
 
     def test_research_horizon_views_use_distinct_rules_and_ordering(self):
         rows = [

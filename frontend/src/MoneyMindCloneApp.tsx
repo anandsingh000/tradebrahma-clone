@@ -115,6 +115,96 @@ type Stock = {
   researchStatus?: string;
 };
 
+type AnalyzerCriterion = {
+  label: string;
+  passed: boolean | null;
+  actual: string;
+  required: string;
+  explanation: string;
+};
+
+type AnalyzerIndicator = {
+  key: string;
+  label: string;
+  value?: number | null;
+  signalValue?: number | null;
+  histogram?: number | null;
+  display: string;
+  signal: string;
+  points: number;
+  analysis: string;
+};
+
+type AnalyzerStrategy = {
+  id: string;
+  name: string;
+  framework: string;
+  status: string;
+  score: number | null;
+  summary: string;
+  criteria: AnalyzerCriterion[];
+};
+
+type AnalyzerTechnical = {
+  status: string;
+  source?: string | null;
+  ticker?: string;
+  fetchedAt?: string;
+  price?: number | null;
+  changePercent?: number | null;
+  historyPoints?: number;
+  overallScore?: number | null;
+  overallSignal?: string;
+  trend?: string;
+  indicators: AnalyzerIndicator[];
+  movingAverages: Array<{ key: string; label: string; value?: number | null; display: string; deltaPercent?: number | null; signal: string; relation: string }>;
+  strategies: AnalyzerStrategy[];
+  levels?: { atr14?: number | null; support20?: number | null; resistance20?: number | null; high52?: number | null; low52?: number | null; position52w?: number | null };
+  history: Array<{ date: string; close: number | null; volume: number }>;
+  message?: string;
+};
+
+type AnalyzerStatement = {
+  period: string;
+  revenue: number | null;
+  grossProfit: number | null;
+  ebitda: number | null;
+  ebit: number | null;
+  netProfit: number | null;
+  eps: number | null;
+  derived?: Record<string, string>;
+};
+
+type AnalyzerFinancials = {
+  status: string;
+  source?: string | null;
+  fetchedAt?: string;
+  unit?: string;
+  annual: AnalyzerStatement[];
+  quarterly: AnalyzerStatement[];
+  metrics: Record<string, number | string | null>;
+  shareholding?: { period?: string | null; promoters?: number | null; fiis?: number | null; diis?: number | null };
+  message?: string;
+};
+
+type AnalyzerNews = {
+  status: string;
+  source?: string | null;
+  fetchedAt?: string;
+  items: Array<{ title: string; url: string; source?: string | null; publishedAt?: string | null }>;
+  message?: string;
+};
+
+type StockAnalysis = {
+  symbol: string;
+  fetchedAt?: string;
+  technical: AnalyzerTechnical;
+  financials: AnalyzerFinancials;
+  news: AnalyzerNews;
+  sources?: Array<{ name: string; status: string; role: string }>;
+  errors?: string[];
+};
+
 type UniverseRow = {
   symbol: string;
   name: string;
@@ -847,6 +937,9 @@ function StockAnalyzer({ stocks, onSelect }: { stocks: Stock[]; onSelect: (stock
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<Stock | UniverseRow | null>(null);
   const [suggestions, setSuggestions] = useState<Array<Stock | UniverseRow>>([]);
+  const [analysis, setAnalysis] = useState<StockAnalysis | null>(null);
+  const [analysisLoading, setAnalysisLoading] = useState(false);
+  const [analysisError, setAnalysisError] = useState('');
   useEffect(() => {
     const trimmed = query.trim();
     if (trimmed.length < 2) { setSuggestions([]); return; }
@@ -863,13 +956,25 @@ function StockAnalyzer({ stocks, onSelect }: { stocks: Stock[]; onSelect: (stock
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [query, stocks]);
   const analyze = (stock = suggestions[0]) => {
-    if (stock) { setSelected(stock); setQuery(stock.symbol); }
+    if (stock) { setSelected(stock); setAnalysis(null); setAnalysisError(''); setQuery(stock.symbol); }
   };
+  const selectedSymbol = selected && 'score' in selected ? selected.symbol : '';
+  useEffect(() => {
+    if (!selectedSymbol) { setAnalysis(null); setAnalysisLoading(false); return; }
+    const controller = new AbortController();
+    setAnalysisLoading(true);
+    setAnalysisError('');
+    void requestMoneyMind<{ stock: Stock; analysis: StockAnalysis }>(`/api/moneymind/research/stocks/${encodeURIComponent(selectedSymbol)}`, controller.signal)
+      .then(payload => { if (!controller.signal.aborted) { setSelected(payload.stock); setAnalysis(payload.analysis); } })
+      .catch(cause => { if (!controller.signal.aborted) setAnalysisError(cause instanceof Error ? cause.message : 'Detailed analysis unavailable.'); })
+      .finally(() => { if (!controller.signal.aborted) setAnalysisLoading(false); });
+    return () => controller.abort();
+  }, [selectedSymbol]);
   return <>
     <SectionHeader title="Stock Analyzer" icon="🔬" description="Broad NSE research universe · verified public technical indicators + fundamental fields · search by company name or symbol" />
     <div className="mm-analyzer-search"><div className="mm-autocomplete"><input value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') analyze(); }} placeholder="Type 3+ chars: name or symbol…" /><div className="mm-suggestions">{suggestions.map(stock => <button type="button" key={stock.symbol} onClick={() => analyze(stock)}><strong>{stock.symbol}</strong><span>{stock.name}</span></button>)}</div></div><button type="button" className="mm-primary-button" onClick={() => analyze()}>▶ Analyze</button><span>🔍 Search by name or symbol · e.g. “Reli” or “Tata Motors”</span></div>
-      {!selected ? <div className="mm-empty-state large">Enter a stock symbol or company name above and click Analyze</div> : 'score' in selected ? <><AnalyzerResult stock={selected} onSelect={onSelect} /><ResearchEvidenceCard stock={selected} /><FundamentalsCard fundamentals={selected.fundamentals} /></> : <UniverseAnalyzerResult row={selected} />}
-  </>;
+       {!selected ? <div className="mm-empty-state large">Enter a stock symbol or company name above and click Analyze</div> : 'score' in selected ? <><AnalyzerResult stock={selected} onSelect={onSelect} /><ResearchEvidenceCard stock={selected} /><FundamentalsCard fundamentals={selected.fundamentals} /><StockAnalysisDetail analysis={analysis} loading={analysisLoading} error={analysisError} /></> : <UniverseAnalyzerResult row={selected} />}
+   </>;
 }
 
 function UniverseAnalyzerResult({ row }: { row: UniverseRow }) {
@@ -897,6 +1002,53 @@ function ResearchEvidenceCard({ stock }: { stock: Stock }) {
     ['Debt / equity', stock.debtToEquity == null ? '—' : formatNumber(stock.debtToEquity, 2)],
   ];
   return <div className="mm-card mm-research-card"><div className="mm-card-heading"><h2>Research Evidence</h2><span className="mm-muted">{stock.dataSource ?? 'Public research feed'}</span></div><div className="mm-research-grid">{metrics.map(([label, value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}</div><small>Technical indicators and public fundamental fields are shown separately so a strong quote does not masquerade as a strong business.</small></div>;
+}
+
+function formatAnalyzerMetric(key: string, value: number | string | null | undefined) {
+  if (value === null || value === undefined || value === '') return 'N/A';
+  if (typeof value === 'string') return value;
+  if (['pe', 'pb', 'debtToEquity', 'currentRatio'].includes(key)) return `${formatNumber(value, 2)}x`;
+  if (['roe', 'roa', 'revenueGrowth', 'earningsGrowth', 'grossMargin', 'netMargin', 'promoterHolding', 'fiiHolding', 'dividendYield'].includes(key)) return `${formatNumber(value, 2)}%`;
+  if (['eps', 'bookValue'].includes(key)) return `₹${formatNumber(value, 2)}`;
+  return formatNumber(value, 2);
+}
+
+function formatStatementValue(key: keyof AnalyzerStatement, value: number | null) {
+  if (value === null || value === undefined) return '—';
+  if (key === 'eps') return `₹${formatNumber(value, 2)}`;
+  return `₹${formatNumber(value, 1)} Cr`;
+}
+
+function statementLabel(key: keyof AnalyzerStatement) {
+  return ({ revenue: 'Revenue', grossProfit: 'Gross Profit', ebitda: 'EBITDA', ebit: 'EBIT', netProfit: 'Net Profit', eps: 'EPS (Basic)' } as Record<string, string>)[key] ?? key;
+}
+
+function StatementTable({ title, rows }: { title: string; rows: AnalyzerStatement[] }) {
+  const metrics: Array<keyof AnalyzerStatement> = ['revenue', 'grossProfit', 'ebitda', 'ebit', 'netProfit', 'eps'];
+  return <div className="mm-card mm-analysis-statement-card"><div className="mm-card-heading"><h2>{title}</h2><span className="mm-muted">INR crore · public statements</span></div>{rows.length ? <div className="mm-table-wrap"><table className="mm-analysis-table"><thead><tr><th>Metric</th>{rows.map(row => <th key={row.period}>{row.period}</th>)}</tr></thead><tbody>{metrics.map(metric => <tr key={metric}><th>{statementLabel(metric)}</th>{rows.map(row => <td key={`${metric}-${row.period}`} className={metric === 'eps' || metric === 'netProfit' ? (row[metric] !== null && row[metric] >= 0 ? 'positive' : 'negative') : ''}>{formatStatementValue(metric, row[metric] as number | null)}</td>)}</tr>)}</tbody></table></div> : <div className="mm-empty-state">No statement rows were published by the selected public source.</div>}<small className="mm-analysis-footnote">EBITDA uses the provider's operating-profit row; EBIT is explicitly derived as operating profit minus depreciation. Missing gross profit remains unavailable.</small></div>;
+}
+
+function StockAnalysisDetail({ analysis, loading, error }: { analysis: StockAnalysis | null; loading: boolean; error: string }) {
+  if (loading && !analysis) return <div className="mm-card mm-analysis-loading">◌ Loading indicator breakdown, statements and news from public sources…</div>;
+  if (error && !analysis) return <div className="mm-card mm-analysis-error">⚠ {error}</div>;
+  if (!analysis) return null;
+  const technical = analysis.technical;
+  const financials = analysis.financials;
+  const news = analysis.news;
+  const metricOrder = ['pe', 'pb', 'eps', 'bookValue', 'roe', 'roa', 'debtToEquity', 'currentRatio', 'revenueGrowth', 'earningsGrowth', 'grossMargin', 'netMargin', 'promoterHolding', 'fiiHolding', 'dividendYield', 'sector'];
+  const metricLabels: Record<string, string> = { pe: 'P/E Ratio', pb: 'P/B Ratio', eps: 'EPS (TTM)', bookValue: 'Book Value', roe: 'ROE', roa: 'ROA', debtToEquity: 'Debt / Equity', currentRatio: 'Current Ratio', revenueGrowth: 'Rev. Growth', earningsGrowth: 'Earn. Growth', grossMargin: 'Gross Margin', netMargin: 'Net Margin', promoterHolding: 'Promoter Hold.', fiiHolding: 'FII Hold.', dividendYield: 'Div. Yield', sector: 'Sector' };
+  return <div className="mm-analysis-detail">
+    <div className="mm-analysis-source-line"><span>● Detailed analysis · fetched {analysis.fetchedAt ? new Date(analysis.fetchedAt).toLocaleString('en-IN') : 'just now'}</span><span>{technical.source ?? 'Public sources'} · {financials.source ?? 'financial source unavailable'} · {news.source ?? 'news unavailable'}</span></div>
+    <div className="mm-analysis-summary"><div><span>ANALYZER SIGNAL</span><strong>{technical.overallSignal ?? 'N/A'}</strong></div><div><span>TECHNICAL SCORE</span><strong>{technical.overallScore == null ? 'N/A' : `${technical.overallScore}/100`}</strong></div><div><span>TREND</span><strong>{technical.trend ?? 'N/A'}</strong></div><div><span>ATR (14)</span><strong>{technical.levels?.atr14 == null ? 'N/A' : `₹${formatNumber(technical.levels.atr14)}`}</strong></div><div><span>20D SUPPORT</span><strong>{technical.levels?.support20 == null ? 'N/A' : `₹${formatNumber(technical.levels.support20)}`}</strong></div><div><span>20D RESISTANCE</span><strong>{technical.levels?.resistance20 == null ? 'N/A' : `₹${formatNumber(technical.levels.resistance20)}`}</strong></div></div>
+    <div className="mm-analysis-metrics-grid">{metricOrder.map(key => <div key={key} className="mm-analysis-metric"><span>{metricLabels[key]}</span><strong>{formatAnalyzerMetric(key, financials.metrics[key])}</strong><small>{key === 'sector' ? 'Classification' : key === 'pe' ? 'Trailing' : key.includes('Growth') || key.includes('growth') ? 'Year-on-year' : 'Public source'}</small></div>)}</div>
+    <div className="mm-card mm-analysis-indicator-card"><div className="mm-card-heading"><div><h2>Indicator Breakdown</h2><small className="mm-analysis-subheading">Live data · fetched fresh on each analysis · {technical.historyPoints ?? 0} daily bars</small></div><span className={`mm-analysis-status ${technical.status.toLowerCase()}`}>{technical.status}</span></div>{technical.indicators.length ? <div className="mm-table-wrap"><table className="mm-analysis-table mm-indicator-breakdown"><thead><tr><th>Indicator</th><th>Value</th><th>Signal</th><th>Score</th><th>Analysis</th></tr></thead><tbody>{technical.indicators.map(indicator => <tr key={indicator.key}><th>{indicator.label}</th><td>{indicator.display}</td><td><span className={`mm-signal ${indicator.signal.toLowerCase()}`}>{indicator.signal}</span></td><td className={indicator.points > 0 ? 'positive' : indicator.points < 0 ? 'negative' : 'muted'}>{indicator.points > 0 ? `+${indicator.points}` : indicator.points}</td><td className="mm-analysis-explanation">{indicator.analysis}</td></tr>)}</tbody></table></div> : <div className="mm-empty-state">Technical history is unavailable for this symbol.</div>}</div>
+    <div className="mm-card"><div className="mm-card-heading"><h2>Moving Average Reference</h2><span className="mm-muted">Price vs daily averages</span></div><div className="mm-ma-grid">{technical.movingAverages.map(average => <div className="mm-ma-card" key={average.key}><span>{average.label}</span><strong>{average.display}</strong><small className={average.signal === 'BULLISH' ? 'positive' : average.signal === 'BEARISH' ? 'negative' : 'muted'}>{average.deltaPercent == null ? 'N/A' : `${average.deltaPercent >= 0 ? '▲ Above ' : '▼ Below '}${Math.abs(average.deltaPercent).toFixed(1)}%`}</small></div>)}</div></div>
+    <div className="mm-card"><div className="mm-card-heading"><h2>Famous Strategy Signals</h2><span className="mm-muted">Rule-based evidence · not recommendations</span></div><div className="mm-strategy-grid">{technical.strategies.map(strategy => <div className={`mm-strategy-card ${strategy.status.toLowerCase()}`} key={strategy.id}><div className="mm-strategy-framework">{strategy.framework}</div><h3>{strategy.name}</h3><span className="mm-strategy-status">{strategy.status === 'PASS' ? '✓ PASS' : strategy.status === 'BEARISH' ? '● BEARISH' : strategy.status === 'WAIT' ? '⌛ WAIT' : '— N/A'}</span><p>{strategy.summary}</p><ul>{strategy.criteria.map(criterion => <li className={criterion.passed === true ? 'pass' : criterion.passed === false ? 'fail' : 'unknown'} key={criterion.label}><span>{criterion.passed === true ? '✓' : criterion.passed === false ? '✕' : '—'}</span><div><strong>{criterion.label}</strong><small>{criterion.actual} · {criterion.required}</small></div></li>)}</ul></div>)}</div></div>
+    <StatementTable title="3-Year Annual Results" rows={financials.annual} />
+    <StatementTable title="Quarterly Results" rows={financials.quarterly} />
+    <div className="mm-card mm-news-card"><div className="mm-card-heading"><h2>Latest News</h2><span className="mm-muted">{news.source ?? 'Unavailable'}</span></div>{news.items.length ? <div className="mm-news-list">{news.items.map(item => <a className="mm-news-item" href={item.url} target="_blank" rel="noreferrer" key={`${item.url}-${item.publishedAt}`}><div><strong>{item.title}</strong><small>{item.source ?? 'Google News'} · {item.publishedAt ? new Date(item.publishedAt).toLocaleString('en-IN') : 'Date unavailable'}</small></div><span>↗</span></a>)}</div> : <div className="mm-empty-state">No recent headlines were returned for this symbol.</div>}</div>
+    <div className="mm-inline-disclaimer">Source-first analysis: Yahoo public chart for technicals, Screener public company page for statements/ownership, and Google News RSS for headlines. Missing fields remain N/A; this screen is educational research, not investment advice.</div>
+  </div>;
 }
 
 function AnalyzerResult({ stock, onSelect }: { stock: Stock; onSelect: (stock: Stock) => void }) {

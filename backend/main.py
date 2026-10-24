@@ -23,6 +23,7 @@ try:
     from .fundamentals import unavailable_fundamentals
     from .instrument_universe import filter_instruments, filter_universe, load_all_instruments, load_universe, search_universe
     from .research_engine import find_research_stock, load_research_universe, research_stocks, research_snapshot
+    from .stock_analyzer import load_stock_analysis
     from .moneymind import MARKET_INDEX_LABELS, apply_live_market_quotes, apply_live_quotes, dashboard_snapshot, market_snapshot, search as moneymind_search, stock as moneymind_stock, stocks as moneymind_stocks, universe_symbols
     from .upstox_analytics import UpstoxAnalyticsData
 except ImportError:  # ``py backend/main.py`` from the project root
@@ -37,6 +38,7 @@ except ImportError:  # ``py backend/main.py`` from the project root
     from backend.fundamentals import unavailable_fundamentals
     from backend.instrument_universe import filter_instruments, filter_universe, load_all_instruments, load_universe, search_universe
     from backend.research_engine import find_research_stock, load_research_universe, research_stocks, research_snapshot
+    from backend.stock_analyzer import load_stock_analysis
     from backend.moneymind import MARKET_INDEX_LABELS, apply_live_market_quotes, apply_live_quotes, dashboard_snapshot, market_snapshot, search as moneymind_search, stock as moneymind_stock, stocks as moneymind_stocks, universe_symbols
     from backend.upstox_analytics import UpstoxAnalyticsData
 
@@ -557,8 +559,10 @@ async def api_moneymind_research_stock(symbol: str):
         return JSONResponse({"detail": f"Research provider unavailable: {exc}"}, status_code=503)
     row = find_research_stock(universe, symbol)
     if row is not None:
+        analysis = await load_stock_analysis(row)
         return {
             "stock": row,
+            "analysis": analysis,
             "lastUpdated": market_snapshot()["lastUpdated"],
             "dataSource": "TRADINGVIEW_PUBLIC_SCANNER",
             "researchStatus": "VERIFIED_PUBLIC_SCANNER_FIELDS",
