@@ -23,6 +23,7 @@ UPSTOX_INSTRUMENT_SEARCH_URL = "https://api.upstox.com/v2/instruments/search"
 UPSTOX_FULL_QUOTES_URL = "https://api.upstox.com/v3/market-quote/quotes"
 MAX_TOKEN_LENGTH = 8192
 QUOTE_CACHE_SECONDS = 15.0
+QUOTE_BATCH_SIZE = 500
 UPSTOX_USER_AGENT = "tradebrahma-clone/1.0"
 
 INDEX_KEYS = {
@@ -135,6 +136,15 @@ def _full_quotes(token: str, instrument_keys: list[str]) -> dict:
     return data
 
 
+def _full_quotes_batched(token: str, instrument_keys: list[str]) -> dict:
+    """Fetch a large instrument set without exceeding one request's URL size."""
+
+    result: dict = {}
+    for start in range(0, len(instrument_keys), QUOTE_BATCH_SIZE):
+        result.update(_full_quotes(token, instrument_keys[start : start + QUOTE_BATCH_SIZE]))
+    return result
+
+
 def _normalise_instrument_key(value: object) -> str:
     raw = str(value or "")
     return raw.replace(":", "|", 1) if ":" in raw and "|" not in raw else raw
@@ -217,7 +227,12 @@ class UpstoxAnalyticsData:
         self._last_update = None
         return self.public_state()
 
-    async def refresh(self, stock_symbols: list[str], index_symbols: list[str]) -> dict:
+    async def refresh(
+        self,
+        stock_symbols: list[str],
+        index_symbols: list[str],
+        instrument_keys: dict[str, str] | None = None,
+    ) -> dict:
         if not self._access_token:
             return {"stocks": {}, "tickers": {}, "lastUpdated": None, "missing": []}
         requested_stocks = list(dict.fromkeys(symbol.strip().upper() for symbol in stock_symbols if symbol.strip()))
@@ -232,6 +247,12 @@ class UpstoxAnalyticsData:
                 if all(key in self._quotes for key in requested_local_keys):
                     return self._result(requested_stocks, requested_indexes, [])
             try:
+                known_instruments = {
+                    str(symbol).strip().upper(): str(instrument_key).strip()
+                    for symbol, instrument_key in (instrument_keys or {}).items()
+                    if str(symbol).strip() and str(instrument_key).strip()
+                }
+                self._instrument_keys.update(known_instruments)
                 stock_searches = await asyncio.gather(
                     *(
                         asyncio.to_thread(_search_instrument, self._access_token, symbol, "NSE", "EQ")
@@ -268,7 +289,7 @@ class UpstoxAnalyticsData:
                     if local_key in self._instrument_keys and local_key not in self._quotes
                 }
                 if requested_map:
-                    raw_quotes = await asyncio.to_thread(_full_quotes, self._access_token, list(requested_map.values()))
+                    raw_quotes = await asyncio.to_thread(_full_quotes_batched, self._access_token, list(requested_map.values()))
                     quote_by_instrument: dict[str, dict] = {}
                     for response_key, item in raw_quotes.items():
                         if not isinstance(item, dict):
@@ -299,7 +320,7 @@ class UpstoxAnalyticsData:
                             self._instrument_keys[label] = str(result["instrument_key"])
                             retry_map[label] = self._instrument_keys[label]
                     if retry_map:
-                        raw_retry = await asyncio.to_thread(_full_quotes, self._access_token, list(retry_map.values()))
+                        raw_retry = await asyncio.to_thread(_full_quotes_batched, self._access_token, list(retry_map.values()))
                         for response_key, item in raw_retry.items():
                             if not isinstance(item, dict):
                                 continue

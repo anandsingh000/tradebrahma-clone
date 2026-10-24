@@ -166,12 +166,13 @@
 .mm-control-card { display: grid; gap: 13px; }
 .mm-control-row { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 .mm-control-row label { display: flex; flex-direction: row; align-items: center; gap: 10px; color: var(--mm-muted); font-family: "IBM Plex Mono", Consolas, monospace; font-size: 10px; letter-spacing: .1em; text-transform: uppercase; }
-.mm-control-row select, .mm-filter-bar select { min-height: 38px; padding: 7px 30px 7px 10px; color: var(--mm-text); background: var(--mm-surface); border: 1px solid var(--mm-border); border-radius: 7px; }
+.mm-control-row input, .mm-control-row select, .mm-filter-bar select { min-height: 38px; padding: 7px 10px; color: var(--mm-text); background: var(--mm-surface); border: 1px solid var(--mm-border); border-radius: 7px; }
 .mm-control-label { min-width: 80px; color: var(--mm-muted); font-family: "IBM Plex Mono", Consolas, monospace; font-size: 10px; letter-spacing: .1em; text-transform: uppercase; }
 .mm-pill-group { display: flex; gap: 7px; flex-wrap: wrap; }
 .mm-pill-group button { min-height: 31px; padding: 5px 12px; color: var(--mm-muted); background: transparent; border: 1px solid var(--mm-border); border-radius: 7px; font-family: "IBM Plex Mono", Consolas, monospace; font-size: 10px; }
 .mm-pill-group button:hover, .mm-pill-group button.active { color: var(--mm-amber); background: rgba(245, 166, 35, .1); border-color: var(--mm-amber); }
 .mm-control-actions { display: flex; gap: 9px; padding-top: 4px; }
+.mm-pagination { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 18px 0 8px; color: var(--mm-muted); font-family: "IBM Plex Mono", Consolas, monospace; font-size: 10px; }
 .mm-mini-notice { margin: -8px 0 14px; color: var(--mm-muted); font-family: "IBM Plex Mono", Consolas, monospace; font-size: 10px; }
 .mm-inline-disclaimer, .mm-inline-feedback, .mm-insight { margin-bottom: 18px; padding: 11px 14px; color: var(--mm-muted); background: rgba(245, 166, 35, .05); border: 1px solid rgba(245, 166, 35, .19); border-radius: 8px; font-family: "IBM Plex Mono", Consolas, monospace; font-size: 10px; line-height: 1.55; }
 .mm-inline-disclaimer button { padding: 0; color: var(--mm-amber); background: transparent; border: 0; text-decoration: underline; }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
 import './MoneyMindClone.css';
 import MoneyMindUpstoxPanel from './MoneyMindUpstoxPanel';
+import OptionChainPanel from './OptionChainPanel';
 
 type ViewId =
   | 'sector_screener'
@@ -20,6 +21,7 @@ type ViewId =
   | 'lt_5y'
   | 'investor_screener'
   | 'analyzer'
+  | 'options'
   | 'portfolio'
   | 'my_watchlist'
   | 'screener_performance'
@@ -38,6 +40,7 @@ type ViewId =
   | 'chart_patterns_combo'
   | 'market_analysis'
   | 'most_traded'
+  | 'universe'
   | 'profile';
 
 type Tone = 'positive' | 'negative' | 'neutral' | 'accent' | 'blue' | 'purple' | 'green' | 'red' | 'amber' | 'teal' | 'pink';
@@ -73,6 +76,21 @@ type Stock = {
   instrumentKey?: string;
 };
 
+type UniverseRow = {
+  symbol: string;
+  name: string;
+  exchange: string;
+  exchanges: string[];
+  isin: string | null;
+  instrumentKey: string;
+  instrumentType?: string | null;
+  price?: number | null;
+  change?: number | null;
+  liveVolume?: number | null;
+  isLive?: boolean;
+  quoteReceivedAt?: string | null;
+};
+
 type MarketTicker = { symbol: string; value: number; changePercent: number };
 type MarketSnapshot = {
   lastUpdated: string;
@@ -83,14 +101,27 @@ type MarketSnapshot = {
   liveError?: string;
   onlineState?: { status?: string; message?: string; quoteCount?: number };
 };
-type DashboardSnapshot = { market: MarketSnapshot; stocks: Stock[]; universeCount: number };
+type DashboardSnapshot = { market: MarketSnapshot; stocks: Stock[]; universeCount: number; universeSource?: string };
+type UniversePayload = {
+  rows: UniverseRow[];
+  exchange: string;
+  count: number;
+  total: number;
+  page: number;
+  pageSize: number;
+  universeCount: number;
+  dataSource: string;
+  isLive: boolean;
+  lastUpdated: string;
+  liveError?: string;
+};
 type FeedStatus = 'loading' | 'ready' | 'error';
 
 type NavItem = { id: ViewId; label: string; icon: string; badge?: string };
 type NavGroup = { label: string; items: NavItem[] };
 
 const NAV_GROUPS: NavGroup[] = [
-  { label: 'Overview', items: [{ id: 'sector_screener', label: 'Sector Screener', icon: '🏭' }] },
+  { label: 'Overview', items: [{ id: 'sector_screener', label: 'Sector Screener', icon: '🏭' }, { id: 'universe', label: 'All NSE/BSE Stocks', icon: '🧾', badge: 'LIVE' }] },
   {
     label: 'Strategy Screeners',
     items: [
@@ -125,6 +156,7 @@ const NAV_GROUPS: NavGroup[] = [
     label: 'Tools',
     items: [
       { id: 'analyzer', label: 'Stock Analyzer', icon: '🔬', badge: 'NEW' },
+      { id: 'options', label: 'Options Workspace', icon: '🧮', badge: 'SNAPSHOT' },
       { id: 'portfolio', label: 'Portfolio Analyzer', icon: '📊', badge: 'NEW' },
       { id: 'my_watchlist', label: 'My Watchlist', icon: '⭐' },
       { id: 'screener_performance', label: 'Screener Performance', icon: '📈', badge: 'NEW' },
@@ -245,6 +277,7 @@ const FALLBACK_STOCKS: Stock[] = [
 ];
 
 const VIEW_COPY: Partial<Record<ViewId, { title: string; icon: string; description: string }>> = {
+  universe: { title: 'All NSE/BSE Stocks', icon: '🧾', description: 'The complete public equity instrument universe, paginated and quote-enriched on demand.' },
   strategy: { title: 'All Strategies', icon: '🎯', description: 'A combined view of the strongest technical and fundamental setups.' },
   swing: { title: 'Short Term', icon: '🔀', description: 'Short-term setups using trend, momentum, volume and risk filters.' },
   long_term: { title: 'Long Term', icon: '📈', description: 'Long-term candidates with durable growth, quality and trend alignment.' },
@@ -568,6 +601,55 @@ function StockTable({ rows, onSelect }: { rows: Stock[]; onSelect: (stock: Stock
   return <div className="mm-table-wrap"><table className="mm-stock-table"><thead><tr><th>#</th>{header('symbol', 'Symbol')}{header('score', 'Score')}<th>Signal</th>{header('price', 'Price')}{header('change', '1D %')}{header('marketCap', 'Mkt Cap')}{header('pe', 'P/E')}<th>ROE</th><th>RSI</th><th>ADX</th><th>Vol</th><th>Trend</th><th>Strategies</th><th>SL / T1</th><th>Target</th></tr></thead><tbody>{sorted.map((stock, index) => <tr key={stock.symbol} onClick={() => onSelect(stock)}><td><span className="mm-rank">{index + 1}</span></td><td><button type="button" className="mm-symbol-button" onClick={event => { event.stopPropagation(); onSelect(stock); }}>{stock.symbol}<small>{stock.industry}</small><em>{stock.isLive ? 'LIVE · ' : ''}{stock.marketCap}</em></button></td><td><strong className={stock.score >= 90 ? 'positive' : 'accent-text'}>{stock.score}</strong></td><td><span className={`mm-signal ${stock.signal.toLowerCase().replace(' ', '-')}`}>{stock.signal}</span></td><td>₹{formatNumber(stock.price)}</td><td className={toneFor(stock.change)}>{formatPercent(stock.change)}</td><td>₹{stock.marketCap === 'Large' ? '1.2L' : stock.marketCap === 'Mid' ? '2.3K' : '320'} Cr</td><td>{stock.pe === null ? '—' : `${formatNumber(stock.pe, 1)}x`}</td><td>{stock.roe === null ? '—' : `${formatNumber(stock.roe, 1)}%`}</td><td>{formatNumber(stock.rsi, 1)}</td><td>{formatNumber(stock.adx, 1)}</td><td>{stock.isLive && stock.liveVolume !== null && stock.liveVolume !== undefined ? formatNumber(stock.liveVolume, 0) : `${formatNumber(stock.volume, 1)}x`}</td><td><span className="mm-trend">💪↑ {stock.trend}</span></td><td><div className="mm-tag-list">{stock.strategies.slice(0, 3).map(strategy => <span key={strategy}>{strategy}</span>)}</div></td><td><small>SL: ₹{formatNumber(stock.stopLoss)}<br />T1: ₹{formatNumber(stock.target)}</small></td><td>₹{formatNumber(stock.target)}</td></tr>)}</tbody></table>{rows.length === 0 && <div className="mm-empty-state">No stocks match these filters.</div>}</div>;
 }
 
+function UniverseTable({ rows }: { rows: UniverseRow[] }) {
+  return <div className="mm-table-wrap"><table className="mm-stock-table mm-universe-table"><thead><tr><th>#</th><th>Symbol</th><th>Company</th><th>Exchange</th><th>Price</th><th>1D %</th><th>Instrument</th><th>ISIN</th></tr></thead><tbody>{rows.map((row, index) => <tr key={`${row.instrumentKey}-${row.symbol}`}><td><span className="mm-rank">{index + 1}</span></td><td><strong>{row.symbol}</strong>{row.isLive && <small className="positive"> LIVE</small>}</td><td>{row.name}</td><td>{row.exchanges.join(' / ')}</td><td>₹{formatNumber(row.price)}</td><td className={toneFor(row.change ?? 0)}>{formatPercent(row.change)}</td><td>{row.instrumentType ?? 'EQ'}</td><td className="mm-muted">{row.isin ?? '—'}</td></tr>)}</tbody></table>{rows.length === 0 && <div className="mm-empty-state">No NSE/BSE instruments match this search.</div>}</div>;
+}
+
+function UniverseView() {
+  const [query, setQuery] = useState('');
+  const [exchange, setExchange] = useState('all');
+  const [page, setPage] = useState(1);
+  const [payload, setPayload] = useState<UniversePayload | null>(null);
+  const [status, setStatus] = useState<FeedStatus>('loading');
+  const [error, setError] = useState('');
+  const pageSize = 50;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setStatus('loading');
+      setError('');
+      const params = new URLSearchParams({ page: String(page), page_size: String(pageSize), exchange });
+      if (query.trim()) params.set('q', query.trim());
+      void requestMoneyMind<UniversePayload>(`/api/moneymind/universe?${params}`, controller.signal)
+        .then(next => { if (!controller.signal.aborted) { setPayload(next); setStatus('ready'); } })
+        .catch(cause => { if (!controller.signal.aborted) { setStatus('error'); setError(cause instanceof Error ? cause.message : 'Universe unavailable.'); } });
+    }, 180);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [exchange, page, query]);
+
+  const totalPages = Math.max(1, Math.ceil((payload?.total ?? 0) / pageSize));
+  const changePage = (next: number) => setPage(Math.min(totalPages, Math.max(1, next)));
+  const onQuery = (value: string) => { setQuery(value); setPage(1); };
+  const onExchange = (value: string) => { setExchange(value); setPage(1); };
+
+  return <>
+    <SectionHeader title="All NSE/BSE Stocks" icon="🧾" description="Full public equity universe · 50 rows per page · live quotes loaded only for the visible page" />
+    <div className="mm-control-card">
+      <div className="mm-control-row"><label>Search symbol or company<input value={query} onChange={event => onQuery(event.target.value)} placeholder="RELIANCE, Tata, HDFC…" /></label><label>Exchange<select value={exchange} onChange={event => onExchange(event.target.value)}><option value="all">NSE + BSE</option><option value="NSE">NSE</option><option value="BSE">BSE</option></select></label></div>
+      <div className="mm-control-actions"><button type="button" className="mm-secondary-button" onClick={() => { setQuery(''); setExchange('all'); setPage(1); }}>Reset filters</button><span className="mm-filter-count">{payload?.total ?? '—'} matching listings · universe {payload?.universeCount ?? '—'}</span></div>
+    </div>
+    {status === 'loading' && <div className="mm-screener-status loading">◌ Loading the complete NSE/BSE instrument master…</div>}
+    {status === 'error' && <div className="mm-screener-status error">⚠ {error}</div>}
+    {status === 'ready' && payload && <>
+      <div className="mm-stat-row"><StatCard label="Universe" value={payload.universeCount.toLocaleString('en-IN')} subtitle="Public equity instruments" tone="accent" /><StatCard label="Matching" value={payload.total.toLocaleString('en-IN')} subtitle={`${payload.exchange === 'ALL' ? 'NSE + BSE' : payload.exchange} filter`} tone="blue" /><StatCard label="Page" value={`${payload.page}/${totalPages}`} subtitle={`${payload.count} rows shown`} tone="teal" /><StatCard label="Quote mode" value={payload.isLive ? 'LIVE' : 'LIST'} subtitle={payload.isLive ? 'Visible page quoted' : 'Connect Upstox for LTP'} tone="green" /></div>
+      <div className="mm-inline-disclaimer">ℹ️ Instrument identity comes from the public Upstox NSE/BSE master. Fundamental scores, RSI, trend and strategy tags are not invented for rows where a research dataset is unavailable.</div>
+      <UniverseTable rows={payload.rows} />
+      <div className="mm-pagination"><button type="button" className="mm-secondary-button" disabled={payload.page <= 1} onClick={() => changePage(payload.page - 1)}>‹ Previous</button><span>Page {payload.page} of {totalPages}</span><button type="button" className="mm-secondary-button" disabled={payload.page >= totalPages} onClick={() => changePage(payload.page + 1)}>Next ›</button></div>
+    </>}
+  </>;
+}
+
 function SectorScreener({ stocks, onSelect, onRefresh, refreshing }: { stocks: Stock[]; onSelect: (stock: Stock) => void; onRefresh: () => Promise<void>; refreshing: boolean }) {
   const [sector, setSector] = useState('banking_all');
   const [strategy, setStrategy] = useState('all');
@@ -581,7 +663,7 @@ function SectorScreener({ stocks, onSelect, onRefresh, refreshing }: { stocks: S
   const refresh = async () => { screener.refresh(); await onRefresh(); };
 
   return <>
-    <SectionHeader title="Sector Screener" icon="🏭" description="50+ stocks by sector · sorted by score high to low · strategy filter · market cap tier · real-time analysis" />
+    <SectionHeader title="Sector Screener" icon="🏭" description="Research-ranked stocks by sector · sorted by score · strategy filter · market-cap tier · real-time quote context" />
     <div className="mm-control-card">
       <div className="mm-control-row"><label>Sector<select value={sector} onChange={event => setSector(event.target.value)}>{SECTOR_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label></div>
       <div className="mm-control-row"><span className="mm-control-label">Strategy</span><div className="mm-pill-group">{[['all', '🎯 All Strategies'], ['swing', '🔀 Swing Trading'], ['long_term', '📈 Long Term'], ['bullish_trend', '🟢 Bullish Trend'], ['growth', '🚀 Growth'], ['value', '💰 Value'], ['momentum', '⚡ Momentum'], ['quality', '🏆 Quality']].map(([value, label]) => <button type="button" key={value} className={strategy === value ? 'active' : ''} onClick={() => setStrategy(value)}>{label}</button>)}</div></div>
@@ -594,7 +676,7 @@ function SectorScreener({ stocks, onSelect, onRefresh, refreshing }: { stocks: S
      <div className="mm-section-heading-line"><div><h2>{sectorName}</h2><p>{strategy === 'all' ? '🎯 All Strategies' : strategy} · {cap === 'all' ? 'All Caps' : cap}</p></div><button type="button" className="mm-secondary-button" onClick={() => { void refresh(); }} disabled={refreshing}>↻ {refreshing ? 'Refreshing…' : 'Refresh'}</button></div>
     <div className="mm-stat-row"><StatCard label="Stocks Found" value={rows.length} subtitle="Sorted by score" tone="accent" /><StatCard label="Avg Score" value={`${avgScore}/100`} subtitle="Strategy strength" tone="blue" /><StatCard label="Avg P/E" value={avgPe ? `${avgPe.toFixed(1)}x` : '—'} subtitle="Trailing P/E" tone="purple" /><StatCard label="Bullish Signals" value={rows.filter(row => row.signal.includes('BULL')).length} subtitle="Active" tone="green" /><StatCard label="Strong Uptrend" value={rows.filter(row => row.trend.includes('Strong')).length} subtitle="Bullish structure" tone="amber" /></div>
     <StockTable rows={rows} onSelect={onSelect} />
-    <div className="mm-insight">💡 <strong>Sector Insight — {sectorName}:</strong> Showing {rows.length} stocks from the local preview universe · sorted by score high to low. Click any symbol to open full analysis.</div>
+     <div className="mm-insight">💡 <strong>Sector Insight — {sectorName}:</strong> Showing {rows.length} rows from the scored research dataset · sorted by score high to low. Use <strong>All NSE/BSE Stocks</strong> for the complete public instrument directory.</div>
   </>;
 }
 
@@ -619,14 +701,14 @@ function GenericScreener({ view, stocks, onSelect, onRefresh, refreshing }: { vi
 
 function StockAnalyzer({ stocks, onSelect }: { stocks: Stock[]; onSelect: (stock: Stock) => void }) {
   const [query, setQuery] = useState('');
-  const [selected, setSelected] = useState<Stock | null>(null);
-  const [suggestions, setSuggestions] = useState<Stock[]>([]);
+  const [selected, setSelected] = useState<Stock | UniverseRow | null>(null);
+  const [suggestions, setSuggestions] = useState<Array<Stock | UniverseRow>>([]);
   useEffect(() => {
     const trimmed = query.trim();
     if (trimmed.length < 2) { setSuggestions([]); return; }
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      void requestMoneyMind<{ rows: Stock[] }>(`/api/moneymind/search?q=${encodeURIComponent(trimmed)}`, controller.signal)
+      void requestMoneyMind<{ rows: Array<Stock | UniverseRow> }>(`/api/moneymind/search?q=${encodeURIComponent(trimmed)}`, controller.signal)
         .then(payload => setSuggestions(payload.rows.slice(0, 5)))
         .catch(cause => {
           if (!(cause instanceof DOMException && cause.name === 'AbortError')) {
@@ -642,8 +724,12 @@ function StockAnalyzer({ stocks, onSelect }: { stocks: Stock[]; onSelect: (stock
   return <>
     <SectionHeader title="Stock Analyzer" icon="🔬" description="7000+ NSE & BSE stocks · search by company name or symbol · technical + strategy signals" />
     <div className="mm-analyzer-search"><div className="mm-autocomplete"><input value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') analyze(); }} placeholder="Type 3+ chars: name or symbol…" /><div className="mm-suggestions">{suggestions.map(stock => <button type="button" key={stock.symbol} onClick={() => analyze(stock)}><strong>{stock.symbol}</strong><span>{stock.name}</span></button>)}</div></div><button type="button" className="mm-primary-button" onClick={() => analyze()}>▶ Analyze</button><span>🔍 Search by name or symbol · e.g. “Reli” or “Tata Motors”</span></div>
-    {!selected ? <div className="mm-empty-state large">Enter a stock symbol or company name above and click Analyze</div> : <AnalyzerResult stock={selected} onSelect={onSelect} />}
+     {!selected ? <div className="mm-empty-state large">Enter a stock symbol or company name above and click Analyze</div> : 'score' in selected ? <AnalyzerResult stock={selected} onSelect={onSelect} /> : <UniverseAnalyzerResult row={selected} />}
   </>;
+}
+
+function UniverseAnalyzerResult({ row }: { row: UniverseRow }) {
+  return <div className="mm-analyzer-result"><div className="mm-action-banner neutral"><div><div className="mm-eyebrow">INSTRUMENT DIRECTORY RESULT</div><div className="mm-action">QUOTE READY</div><div>{row.symbol} · {row.name} · {row.exchanges.join(' / ')}</div></div><div className="mm-confidence"><strong>{row.isLive ? 'LIVE' : 'LIST'}</strong><span>Data mode</span></div></div><div className="mm-price-row"><div><span>PRICE</span><strong>₹{formatNumber(row.price)}</strong></div><div><span>1D CHANGE</span><strong className={toneFor(row.change ?? 0)}>{formatPercent(row.change)}</strong></div><div><span>EXCHANGE</span><strong>{row.exchanges.join(' / ')}</strong></div><div><span>INSTRUMENT</span><strong>{row.instrumentType ?? 'EQ'}</strong></div><div><span>ISIN</span><strong>{row.isin ?? '—'}</strong></div></div><div className="mm-inline-disclaimer">This instrument is present in the public NSE/BSE master. Technical indicators, fundamentals and strategy signals are shown only when a verified research dataset is available; they are not fabricated from a symbol list.</div></div>;
 }
 
 function AnalyzerResult({ stock, onSelect }: { stock: Stock; onSelect: (stock: Stock) => void }) {
@@ -745,7 +831,9 @@ function DataFeedBanner({ status, error, market, onRetry, onConnect }: { status:
 
 function ViewRenderer({ view, stocks, market, onSelect, watchlist, onWatchlistChange, username, onRefresh, refreshing, onStateChange }: { view: ViewId; stocks: Stock[]; market: MarketSnapshot | null; onSelect: (stock: Stock) => void; watchlist: string[]; onWatchlistChange: (symbols: string[]) => void; username: string; onRefresh: () => Promise<void>; refreshing: boolean; onStateChange: () => void }) {
   if (view === 'sector_screener') return <SectorScreener stocks={stocks} onSelect={onSelect} onRefresh={onRefresh} refreshing={refreshing} />;
+  if (view === 'universe') return <UniverseView />;
   if (view === 'analyzer') return <StockAnalyzer stocks={stocks} onSelect={onSelect} />;
+  if (view === 'options') return <OptionChainPanel />;
   if (view === 'portfolio') return <PortfolioView />;
   if (view === 'my_watchlist') return <WatchlistView stocks={stocks} watchlist={watchlist} onChange={onWatchlistChange} onSelect={onSelect} />;
   if (view === 'market_analysis') return <DynamicMarketAnalysis market={market} />;

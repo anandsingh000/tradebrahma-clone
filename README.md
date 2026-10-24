@@ -146,6 +146,18 @@ form after connection, and is never stored in browser storage or returned by an
 API response. Fundamentals and strategy scores remain labelled as local
 research fields until an authorised fundamentals source is connected.
 
+The **All NSE/BSE Stocks** tab loads the public Upstox NSE and BSE equity
+instrument masters, merges cross-listed companies by ISIN, and paginates the
+result. The current count is dynamic because listings and exchange groups
+change; it is not limited to the eight local preview stocks. Upstox quotes are
+requested only for the visible page so a full-universe view does not create
+thousands of quote requests at once.
+
+The MoneyMind navigation also exposes the existing **Options Workspace**. It
+is deliberately labelled as a local snapshot tool: it imports user-provided or
+licensed CSV/JSON chains, shows Monthly Option Chain and PE–CE Difference tabs,
+and does not claim to be a live option-strategy feed.
+
 For a private server deployment, set `UPSTOX_ANALYTICS_TOKEN` in the server
 environment or in the ignored root `.env` file. The backend auto-connects it on
 the first MoneyMind request, so users do not need the token in their browsers.

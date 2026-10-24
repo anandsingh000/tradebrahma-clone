@@ -20,6 +20,7 @@ try:
     from .storage import Storage
     from .tradebrahma_adapter import TradeBrahmaAdapter, TradeBrahmaConfigurationError, TradeBrahmaUpstreamError
     from .tools import catalog
+    from .instrument_universe import filter_universe, load_universe, search_universe
     from .moneymind import MARKET_INDEX_LABELS, apply_live_market_quotes, apply_live_quotes, dashboard_snapshot, market_snapshot, search as moneymind_search, stock as moneymind_stock, stocks as moneymind_stocks, universe_symbols
     from .upstox_analytics import UpstoxAnalyticsData
 except ImportError:  # ``py backend/main.py`` from the project root
@@ -31,6 +32,7 @@ except ImportError:  # ``py backend/main.py`` from the project root
     from backend.storage import Storage
     from backend.tradebrahma_adapter import TradeBrahmaAdapter, TradeBrahmaConfigurationError, TradeBrahmaUpstreamError
     from backend.tools import catalog
+    from backend.instrument_universe import filter_universe, load_universe, search_universe
     from backend.moneymind import MARKET_INDEX_LABELS, apply_live_market_quotes, apply_live_quotes, dashboard_snapshot, market_snapshot, search as moneymind_search, stock as moneymind_stock, stocks as moneymind_stocks, universe_symbols
     from backend.upstox_analytics import UpstoxAnalyticsData
 
@@ -262,9 +264,15 @@ async def enrich_moneymind(
     if state["status"] == "NOT_CONNECTED":
         return rows, market, state, None
     try:
+        instrument_map = {
+            str(row["symbol"]): str(row["instrumentKey"])
+            for row in rows
+            if isinstance(row.get("instrumentKey"), str) and row["instrumentKey"].strip()
+        }
         live = await upstox_analytics.refresh(
             [row["symbol"] for row in rows],
             list(MARKET_INDEX_LABELS) if include_indices else [],
+            instrument_map,
         )
         live_rows = apply_live_quotes(rows, live["stocks"])
         live_market = apply_live_market_quotes(market, live["tickers"]) if market is not None else None
@@ -378,6 +386,12 @@ async def api_moneymind_upstox_disconnect(request: Request):
 @app.get("/api/moneymind/dashboard")
 async def api_moneymind_dashboard():
     snapshot = dashboard_snapshot()
+    try:
+        universe = await load_universe()
+        snapshot["universeCount"] = len(universe)
+        snapshot["universeSource"] = "UPSTOX_PUBLIC_INSTRUMENT_MASTER"
+    except ValueError:
+        snapshot["universeSource"] = "LOCAL_CLEAN_ROOM_DATASET"
     rows, market, state, error = await enrich_moneymind(snapshot["stocks"], snapshot["market"], include_indices=True)
     snapshot["stocks"] = rows
     snapshot["market"] = market or snapshot["market"]
@@ -433,6 +447,14 @@ async def api_moneymind_screener(
 @app.get("/api/moneymind/search")
 async def api_moneymind_search(q: str = Query("", max_length=80)):
     rows = moneymind_search(q)
+    if len(rows) < 5 and len(q.strip()) >= 2:
+        try:
+            dynamic_rows = await search_universe(q, 25)
+            known = {row["symbol"] for row in rows}
+            rows.extend(row for row in dynamic_rows if row["symbol"] not in known)
+        except ValueError:
+            pass
+    rows = rows[:25]
     rows, _, state, error = await enrich_moneymind(rows)
     payload = {
         "query": q,
@@ -448,9 +470,52 @@ async def api_moneymind_search(q: str = Query("", max_length=80)):
     return payload
 
 
+@app.get("/api/moneymind/universe")
+async def api_moneymind_universe(
+    q: str = Query("", max_length=80),
+    exchange: str = Query("all", max_length=8),
+    page: int = Query(1, ge=1, le=10_000),
+    page_size: int = Query(50, ge=1, le=100),
+):
+    try:
+        universe = await load_universe()
+    except ValueError as exc:
+        return JSONResponse({"detail": str(exc), "rows": [], "count": 0, "total": 0}, status_code=503)
+    filtered = filter_universe(universe, q, exchange)
+    total = len(filtered)
+    start = (page - 1) * page_size
+    rows = filtered[start : start + page_size]
+    rows, _, state, error = await enrich_moneymind(rows)
+    payload = {
+        "query": q,
+        "exchange": exchange.upper(),
+        "rows": rows,
+        "count": len(rows),
+        "total": total,
+        "page": page,
+        "pageSize": page_size,
+        "universeCount": len(universe),
+        "lastUpdated": market_snapshot()["lastUpdated"],
+        "dataSource": "UPSTOX_PUBLIC_INSTRUMENT_MASTER",
+        "isLive": False,
+    }
+    payload = mark_moneymind_source(payload, state, error, has_live_data=any(row.get("isLive") for row in rows))
+    if not error:
+        payload["dataSource"] = "UPSTOX_ANALYTICS_LIVE_QUOTES_PLUS_PUBLIC_INSTRUMENT_MASTER" if payload["isLive"] else "UPSTOX_PUBLIC_INSTRUMENT_MASTER"
+    if not error and state.get("status") == "CONNECTED":
+        payload["lastUpdated"] = state.get("lastUpdate") or payload["lastUpdated"]
+    return payload
+
+
 @app.get("/api/moneymind/stocks/{symbol}")
 async def api_moneymind_stock(symbol: str):
     row = moneymind_stock(symbol)
+    if row is None:
+        try:
+            matches = await search_universe(symbol, 5)
+            row = next((item for item in matches if item["symbol"].upper() == symbol.upper()), None)
+        except ValueError:
+            row = None
     if row is None:
         return JSONResponse({"detail": "Stock not found"}, status_code=404)
     rows, _, state, error = await enrich_moneymind([row])

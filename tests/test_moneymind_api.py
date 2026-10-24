@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -64,6 +65,19 @@ class MoneyMindApiTests(unittest.TestCase):
             self.assertEqual(response.json()["mode"], "ANALYTICS_TOKEN_READ_ONLY")
         finally:
             main.upstox_analytics.disconnect()
+
+    def test_universe_endpoint_pages_public_nse_bse_instruments(self):
+        rows = [
+            {"symbol": "AAA", "name": "Alpha", "exchange": "NSE", "exchanges": ["NSE"], "isin": "INE1", "instrumentKey": "NSE_EQ|INE1", "instrumentType": "EQ"},
+            {"symbol": "BBB", "name": "Beta", "exchange": "BSE", "exchanges": ["BSE"], "isin": "INE2", "instrumentKey": "BSE_EQ|INE2", "instrumentType": "B"},
+        ]
+        with patch("backend.main.load_universe", return_value=rows):
+            response = self.client.get("/api/moneymind/universe?page=2&page_size=1", headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["total"], 2)
+        self.assertEqual(payload["page"], 2)
+        self.assertEqual(payload["rows"][0]["symbol"], "BBB")
 
     def test_server_environment_token_is_auto_configured_without_being_returned(self):
         original = dict(main.LOCAL_ENV)
