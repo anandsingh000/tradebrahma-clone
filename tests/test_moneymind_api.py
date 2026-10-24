@@ -325,6 +325,17 @@ class MoneyMindApiTests(unittest.TestCase):
         finally:
             main.upstox_analytics.disconnect()
 
+    def test_upstox_runtime_token_submission_is_disabled(self):
+        main.upstox_analytics.disconnect()
+        response = self.client.post(
+            "/api/moneymind/upstox/connect",
+            headers=self.headers,
+            json={"access_token": "browser-secret-must-not-be-accepted"},
+        )
+        self.assertEqual(response.status_code, 410)
+        self.assertNotIn("browser-secret-must-not-be-accepted", response.text)
+        self.assertIn("server-managed", response.json()["detail"])
+
     def test_universe_endpoint_pages_public_nse_bse_instruments(self):
         rows = [
             {"symbol": "AAA", "name": "Alpha", "exchange": "NSE", "exchanges": ["NSE"], "isin": "INE1", "instrumentKey": "NSE_EQ|INE1", "instrumentType": "EQ"},

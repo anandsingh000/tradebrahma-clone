@@ -396,27 +396,24 @@ async def api_moneymind_upstox_state():
 
 @app.post("/api/moneymind/upstox/connect")
 async def api_moneymind_upstox_connect(request: Request):
-    try:
-        authorize_write(request)
-        payload = await json_body(request)
-        upstox_analytics.configure(payload.get("access_token") or payload.get("analytics_token"))
-        await upstox_analytics.refresh(universe_symbols(), list(MARKET_INDEX_LABELS))
-        return {"state": upstox_analytics.public_state()}
-    except PermissionError as exc:
-        return JSONResponse({"detail": str(exc)}, status_code=403)
-    except (ValueError, TypeError) as exc:
-        detail = str(exc)
-        status_code = 400 if "invalid or missing" in detail.lower() else 502
-        return JSONResponse({"detail": detail, "state": upstox_analytics.public_state()}, status_code=status_code)
+    return JSONResponse(
+        {
+            "detail": "Upstox is server-managed. Set UPSTOX_ANALYTICS_TOKEN in the deployment environment; browser token submission is disabled.",
+            "state": ensure_server_upstox_token(),
+        },
+        status_code=410,
+    )
 
 
 @app.post("/api/moneymind/upstox/disconnect")
 async def api_moneymind_upstox_disconnect(request: Request):
-    try:
-        authorize_write(request)
-        return {"state": upstox_analytics.disconnect()}
-    except PermissionError as exc:
-        return JSONResponse({"detail": str(exc)}, status_code=403)
+    return JSONResponse(
+        {
+            "detail": "Upstox is server-managed. Remove or rotate UPSTOX_ANALYTICS_TOKEN in the deployment environment.",
+            "state": ensure_server_upstox_token(),
+        },
+        status_code=410,
+    )
 
 
 @app.get("/api/moneymind/dashboard")

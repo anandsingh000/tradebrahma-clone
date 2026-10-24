@@ -105,22 +105,6 @@ export function getMoneyMindUpstoxState() {
   return request<OnlineState & { mode?: string; quoteCount?: number }>('/api/moneymind/upstox/state');
 }
 
-export function connectMoneyMindUpstox(access_token: string) {
-  return request<{ state: OnlineState & { mode?: string; quoteCount?: number } }>('/api/moneymind/upstox/connect', {
-    method: 'POST',
-    headers: { 'X-Lab-Write-Token': WRITE_CAPABILITY },
-    body: JSON.stringify({ access_token }),
-  });
-}
-
-export function disconnectMoneyMindUpstox() {
-  return request<{ state: OnlineState & { mode?: string; quoteCount?: number } }>('/api/moneymind/upstox/disconnect', {
-    method: 'POST',
-    headers: { 'X-Lab-Write-Token': WRITE_CAPABILITY },
-    body: '{}',
-  });
-}
-
 export function importSnapshot(sourceName: string, content: string) {
   return request<{ snapshot: SnapshotSummary }>('/api/snapshots/import', {
     method: 'POST',

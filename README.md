@@ -135,15 +135,17 @@ Supported read-only quote paths:
 - Angel One SmartAPI: JWT, API key, client code, exchange, and official symbol token.
 - DhanHQ: access token, client ID, exchange segment, and numeric security ID.
 
-### MoneyMind Upstox Analytics Token
+### Server-managed Upstox Analytics
 
-The MoneyMind clone also has a dedicated **Profile → Upstox Analytics Token**
-panel. Paste the current Analytics Token there to load live prices, daily
-changes, volumes, and index quotes for the clean-room research universe. The
-token is sent to the loopback backend for the session only, is cleared from the
-form after connection, and is never stored in browser storage or returned by an
-API response. Fundamentals and strategy scores remain labelled as local
-research fields until an authorised fundamentals source is connected.
+Upstox is configured only through the deployment environment. Set
+`UPSTOX_ANALYTICS_TOKEN` as a secret in Render (or in the ignored local `.env`)
+and restart/redeploy the backend. The browser has no token field, the frontend
+does not bundle a token, and public runtime token submission is disabled. The
+Profile page shows only connection status, quote count and the last update time.
+Live prices, daily changes, volumes and index quotes are then available to all
+users from the server-managed read-only feed. Fundamentals and strategy scores
+remain labelled as research fields until an authorised fundamentals source is
+connected.
 
 The **All NSE/BSE Stocks** tab loads the public Upstox NSE and BSE equity
 instrument masters, merges cross-listed companies by ISIN, and paginates the
@@ -188,9 +190,10 @@ and does not claim to be a live option-strategy feed.
 For a private server deployment, set `UPSTOX_ANALYTICS_TOKEN` in the server
 environment or in the ignored root `.env` file. The backend auto-connects it on
 the first MoneyMind request, so users do not need the token in their browsers.
-Do not publish the token, commit `.env`, or expose the unauthenticated backend
-to the public internet; add authentication, rate limits, and an access policy
-before allowing friends to use a remote deployment.
+Do not publish the token, commit `.env`, or expose the token-submission route;
+the public runtime submission route is intentionally disabled. Add
+authentication, rate limits, and an access policy before allowing friends to
+use a remote deployment.
 
 Example `.env` entry:
 
