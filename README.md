@@ -136,6 +136,33 @@ Supported read-only quote paths:
 - Angel One SmartAPI: JWT, API key, client code, exchange, and official symbol token.
 - DhanHQ: access token, client ID, exchange segment, and numeric security ID.
 
+### MoneyMind Upstox Analytics Token
+
+The MoneyMind clone also has a dedicated **Profile → Upstox Analytics Token**
+panel. Paste the current Analytics Token there to load live prices, daily
+changes, volumes, and index quotes for the clean-room research universe. The
+token is sent to the loopback backend for the session only, is cleared from the
+form after connection, and is never stored in browser storage or returned by an
+API response. Fundamentals and strategy scores remain labelled as local
+research fields until an authorised fundamentals source is connected.
+
+For a private server deployment, set `UPSTOX_ANALYTICS_TOKEN` in the server
+environment or in the ignored root `.env` file. The backend auto-connects it on
+the first MoneyMind request, so users do not need the token in their browsers.
+Do not publish the token, commit `.env`, or expose the unauthenticated backend
+to the public internet; add authentication, rate limits, and an access policy
+before allowing friends to use a remote deployment.
+
+Example `.env` entry:
+
+```text
+UPSTOX_ANALYTICS_TOKEN=paste-your-token-locally
+```
+
+For a private LAN deployment, also set `HOST=0.0.0.0`, the server address in
+`ALLOWED_HOSTS`, and the browser origin in `ALLOWED_ORIGINS`. The included
+`start.bat` keeps the normal loopback defaults when `.env` is absent.
+
 The paper account starts with ₹2,50,000 virtual cash. Short selling is disabled,
 fees/slippage are zero/not supplied in this release, and every online fill stores
 provider, instrument, received time, and quote ID. No live order API is called.

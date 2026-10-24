@@ -6,7 +6,7 @@ import PaperTradingPanel from './PaperTradingPanel';
 import ResearchPanel from './ResearchPanel';
 import OnlinePaperPanel from './OnlinePaperPanel';
 import ConnectionSettingsPanel from './ConnectionSettingsPanel';
-import TradeBrahmaCloneApp from './TradeBrahmaCloneApp';
+import MoneyMindCloneApp from './MoneyMindCloneApp';
 import './styles.css';
 
 function useTransport(retry: number) {
@@ -106,4 +106,4 @@ function App() {
 }
 
 const legacyTerminal = new URLSearchParams(window.location.search).get('mode') === 'terminal';
-createRoot(document.getElementById('root')!).render(legacyTerminal ? <App /> : <TradeBrahmaCloneApp />);
+createRoot(document.getElementById('root')!).render(legacyTerminal ? <App /> : <MoneyMindCloneApp />);

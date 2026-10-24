@@ -20,6 +20,8 @@ try:
     from .storage import Storage
     from .tradebrahma_adapter import TradeBrahmaAdapter, TradeBrahmaConfigurationError, TradeBrahmaUpstreamError
     from .tools import catalog
+    from .moneymind import MARKET_INDEX_LABELS, apply_live_market_quotes, apply_live_quotes, dashboard_snapshot, market_snapshot, search as moneymind_search, stock as moneymind_stock, stocks as moneymind_stocks, universe_symbols
+    from .upstox_analytics import UpstoxAnalyticsData
 except ImportError:  # ``py backend/main.py`` from the project root
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from backend.application import TerminalApplication
@@ -29,13 +31,53 @@ except ImportError:  # ``py backend/main.py`` from the project root
     from backend.storage import Storage
     from backend.tradebrahma_adapter import TradeBrahmaAdapter, TradeBrahmaConfigurationError, TradeBrahmaUpstreamError
     from backend.tools import catalog
+    from backend.moneymind import MARKET_INDEX_LABELS, apply_live_market_quotes, apply_live_quotes, dashboard_snapshot, market_snapshot, search as moneymind_search, stock as moneymind_stock, stocks as moneymind_stocks, universe_symbols
+    from backend.upstox_analytics import UpstoxAnalyticsData
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PORT = 8797
 
 
+def _read_local_env(path: Path) -> dict[str, str]:
+    """Read only simple KEY=VALUE entries from the ignored local .env file.
+
+    This keeps the token out of source control without adding a runtime
+    dependency. Process environment variables always take precedence.
+    """
+
+    if not path.is_file():
+        return {}
+    values: dict[str, str] = {}
+    try:
+        for raw_line in path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key = key.strip()
+            value = value.strip()
+            if value[:1] in {"'", '"'} and value[-1:] == value[:1]:
+                value = value[1:-1]
+            if key and value:
+                values[key] = value
+    except OSError:
+        return {}
+    return values
+
+
+LOCAL_ENV = _read_local_env(ROOT / ".env")
+
+
+def configured_secret(name: str) -> str:
+    return (os.getenv(name) or LOCAL_ENV.get(name) or "").strip()
+
+
+def configured_value(name: str, default: str) -> str:
+    return (os.getenv(name) or LOCAL_ENV.get(name) or default).strip()
+
+
 def configured_port() -> int:
-    raw = os.getenv("PORT", str(DEFAULT_PORT)).strip()
+    raw = configured_value("PORT", str(DEFAULT_PORT))
     try:
         port = int(raw)
     except ValueError as exc:
@@ -46,7 +88,7 @@ def configured_port() -> int:
 
 
 def configured_list(name: str, fallback: set[str]) -> set[str]:
-    raw = os.getenv(name)
+    raw = os.getenv(name) or LOCAL_ENV.get(name)
     if raw is None:
         return set(fallback)
     values = {value.strip() for value in raw.split(",") if value.strip()}
@@ -54,7 +96,7 @@ def configured_list(name: str, fallback: set[str]) -> set[str]:
 
 
 PORT = configured_port()
-BIND_HOST = os.getenv("HOST", "127.0.0.1").strip() or "127.0.0.1"
+BIND_HOST = configured_value("HOST", "127.0.0.1") or "127.0.0.1"
 MAX_REQUEST_BYTES = 6 * 1024 * 1024
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]", "::1"}
 LOCAL_ORIGINS = {
@@ -71,6 +113,12 @@ service = TerminalApplication(store)
 online = OnlineData()
 online_paper = OnlinePaperEngine(store)
 tradebrahma = TradeBrahmaAdapter()
+upstox_analytics = UpstoxAnalyticsData()
+SERVER_UPSTOX_ANALYTICS_TOKEN = configured_secret("UPSTOX_ANALYTICS_TOKEN")
+if SERVER_UPSTOX_ANALYTICS_TOKEN:
+    # Configure only in memory. The first MoneyMind request performs the
+    # network validation and quote refresh, so importing the app stays cheap.
+    upstox_analytics.configure(SERVER_UPSTOX_ANALYTICS_TOKEN)
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
 
@@ -191,6 +239,57 @@ def clone_upstream_error(exc: TradeBrahmaConfigurationError | TradeBrahmaUpstrea
     )
 
 
+def ensure_server_upstox_token() -> dict:
+    """Attach the ignored server token when no session token is connected."""
+
+    current = upstox_analytics.public_state()
+    token = configured_secret("UPSTOX_ANALYTICS_TOKEN")
+    if token and current.get("provider") is None:
+        upstox_analytics.configure(token)
+        current = upstox_analytics.public_state()
+    return current
+
+
+async def enrich_moneymind(
+    rows: list[dict],
+    market: dict | None = None,
+    *,
+    include_indices: bool = False,
+) -> tuple[list[dict], dict | None, dict, str | None]:
+    """Overlay session-only Upstox quotes while keeping local research explicit."""
+
+    state = ensure_server_upstox_token()
+    if state["status"] == "NOT_CONNECTED":
+        return rows, market, state, None
+    try:
+        live = await upstox_analytics.refresh(
+            [row["symbol"] for row in rows],
+            list(MARKET_INDEX_LABELS) if include_indices else [],
+        )
+        live_rows = apply_live_quotes(rows, live["stocks"])
+        live_market = apply_live_market_quotes(market, live["tickers"]) if market is not None else None
+        return live_rows, live_market, upstox_analytics.public_state(), None
+    except ValueError as exc:
+        return rows, market, upstox_analytics.public_state(), str(exc)
+
+
+def mark_moneymind_source(payload: dict, state: dict, error: str | None = None, *, has_live_data: bool = False) -> dict:
+    """Add a truthful source marker to a MoneyMind response."""
+
+    payload["onlineState"] = state
+    if error:
+        payload["dataSource"] = "UPSTOX_ERROR_FALLBACK_LOCAL"
+        payload["isLive"] = False
+        payload["liveError"] = error
+    elif state.get("status") == "CONNECTED" and has_live_data:
+        payload["dataSource"] = "UPSTOX_ANALYTICS_LIVE_QUOTES_PLUS_LOCAL_RESEARCH"
+        payload["isLive"] = True
+    elif state.get("status") == "CONNECTED":
+        payload["dataSource"] = "UPSTOX_CONNECTED_NO_MATCHING_QUOTE"
+        payload["isLive"] = False
+    return payload
+
+
 # These routes intentionally cover only fixed, unauthenticated public resources
 # from the upstream adapter.  No request headers (especially Authorization or
 # cookies) are passed through, and there is no route for scanner execution,
@@ -244,6 +343,127 @@ async def api_online_quote():
         return online.public_state()
     except ValueError as exc:
         return JSONResponse({"detail": str(exc), "state": online.public_state()}, status_code=502)
+
+
+@app.get("/api/moneymind/upstox/state")
+async def api_moneymind_upstox_state():
+    return ensure_server_upstox_token()
+
+
+@app.post("/api/moneymind/upstox/connect")
+async def api_moneymind_upstox_connect(request: Request):
+    try:
+        authorize_write(request)
+        payload = await json_body(request)
+        upstox_analytics.configure(payload.get("access_token") or payload.get("analytics_token"))
+        await upstox_analytics.refresh(universe_symbols(), list(MARKET_INDEX_LABELS))
+        return {"state": upstox_analytics.public_state()}
+    except PermissionError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=403)
+    except (ValueError, TypeError) as exc:
+        detail = str(exc)
+        status_code = 400 if "invalid or missing" in detail.lower() else 502
+        return JSONResponse({"detail": detail, "state": upstox_analytics.public_state()}, status_code=status_code)
+
+
+@app.post("/api/moneymind/upstox/disconnect")
+async def api_moneymind_upstox_disconnect(request: Request):
+    try:
+        authorize_write(request)
+        return {"state": upstox_analytics.disconnect()}
+    except PermissionError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=403)
+
+
+@app.get("/api/moneymind/dashboard")
+async def api_moneymind_dashboard():
+    snapshot = dashboard_snapshot()
+    rows, market, state, error = await enrich_moneymind(snapshot["stocks"], snapshot["market"], include_indices=True)
+    snapshot["stocks"] = rows
+    snapshot["market"] = market or snapshot["market"]
+    snapshot["market"] = mark_moneymind_source(
+        snapshot["market"],
+        state,
+        error,
+        has_live_data=any(row.get("isLive") for row in rows) or any(ticker.get("isLive") for ticker in snapshot["market"].get("tickers", [])),
+    )
+    if not error and state.get("status") == "CONNECTED":
+        snapshot["market"]["lastUpdated"] = state.get("lastUpdate") or snapshot["market"]["lastUpdated"]
+    return snapshot
+
+
+@app.get("/api/moneymind/market")
+async def api_moneymind_market():
+    snapshot = market_snapshot()
+    _, market, state, error = await enrich_moneymind([], snapshot, include_indices=True)
+    snapshot = market or snapshot
+    snapshot = mark_moneymind_source(snapshot, state, error, has_live_data=any(ticker.get("isLive") for ticker in snapshot.get("tickers", [])))
+    if not error and state.get("status") == "CONNECTED":
+        snapshot["lastUpdated"] = state.get("lastUpdate") or snapshot["lastUpdated"]
+    return snapshot
+
+
+@app.get("/api/moneymind/screener")
+async def api_moneymind_screener(
+    view: str = Query("sector_screener", min_length=1, max_length=64),
+    query: str = Query("", max_length=80),
+    cap: str = Query("all", max_length=16),
+    sector: str = Query("all", max_length=32),
+    strategy: str = Query("all", max_length=32),
+):
+    try:
+        rows = moneymind_stocks(view=view, query=query, cap=cap, sector=sector, strategy=strategy)
+        rows, _, state, error = await enrich_moneymind(rows)
+        payload = {
+            "view": view,
+            "rows": rows,
+            "count": len(rows),
+            "lastUpdated": market_snapshot()["lastUpdated"],
+            "dataSource": "LOCAL_CLEAN_ROOM_DATASET",
+            "isLive": False,
+        }
+        payload = mark_moneymind_source(payload, state, error, has_live_data=any(row.get("isLive") for row in rows))
+        if not error and state.get("status") == "CONNECTED":
+            payload["lastUpdated"] = state.get("lastUpdate") or payload["lastUpdated"]
+        return payload
+    except ValueError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=400)
+
+
+@app.get("/api/moneymind/search")
+async def api_moneymind_search(q: str = Query("", max_length=80)):
+    rows = moneymind_search(q)
+    rows, _, state, error = await enrich_moneymind(rows)
+    payload = {
+        "query": q,
+        "rows": rows,
+        "count": len(rows),
+        "lastUpdated": market_snapshot()["lastUpdated"],
+        "dataSource": "LOCAL_CLEAN_ROOM_DATASET",
+        "isLive": False,
+    }
+    payload = mark_moneymind_source(payload, state, error, has_live_data=any(row.get("isLive") for row in rows))
+    if not error and state.get("status") == "CONNECTED":
+        payload["lastUpdated"] = state.get("lastUpdate") or payload["lastUpdated"]
+    return payload
+
+
+@app.get("/api/moneymind/stocks/{symbol}")
+async def api_moneymind_stock(symbol: str):
+    row = moneymind_stock(symbol)
+    if row is None:
+        return JSONResponse({"detail": "Stock not found"}, status_code=404)
+    rows, _, state, error = await enrich_moneymind([row])
+    payload = {
+        "stock": rows[0],
+        "lastUpdated": market_snapshot()["lastUpdated"],
+        "dataSource": "LOCAL_CLEAN_ROOM_DATASET",
+        "isLive": False,
+    }
+    payload = mark_moneymind_source(payload, state, error, has_live_data=bool(rows[0].get("isLive")))
+    if not error and state.get("status") == "CONNECTED":
+        payload["lastUpdated"] = state.get("lastUpdate") or payload["lastUpdated"]
+    return payload
 
 
 @app.post("/api/connect")
