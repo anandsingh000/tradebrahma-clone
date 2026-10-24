@@ -1,6 +1,6 @@
 import unittest
 
-from backend.stock_analyzer import _build_strategies, _section_table, _statement_rows, _technical_analysis
+from backend.stock_analyzer import _build_strategies, _section_table, _statement_rows, _technical_analysis, _technical_from_scanner
 
 
 def _bars(count=260):
@@ -36,6 +36,36 @@ class StockAnalyzerTests(unittest.TestCase):
         self.assertEqual(len(strategies), 7)
         self.assertTrue(any(item["passed"] is None for item in strategies[0]["criteria"]))
         self.assertIn(strategies[0]["status"], {"UNAVAILABLE", "WAIT", "BEARISH"})
+
+    def test_scanner_fallback_marks_candle_derived_values_unavailable(self):
+        result = _technical_from_scanner({
+            "symbol": "TCS",
+            "price": 3500,
+            "technicalScore": 75,
+            "technicalRatingLabel": "Buy",
+            "rsi": 61,
+            "macd": 0.23,
+            "macdSignal": 0.14,
+            "adx": 30,
+            "relativeVolume": 1.7,
+            "sma20": 3400,
+            "sma50": 3200,
+            "sma200": 2800,
+            "ema20": 3450,
+            "ema50": 3250,
+            "ema200": 2900,
+            "position52w": 80,
+            "score": 78,
+            "fundamentalScore": 82,
+            "roe": 30,
+            "revenueGrowth": 12,
+            "pe": 24,
+        }, "rate limited")
+        self.assertEqual(result["status"], "PARTIAL")
+        self.assertEqual(len(result["indicators"]), 16)
+        bollinger = next(item for item in result["indicators"] if item["key"] == "bollinger")
+        self.assertEqual(bollinger["display"], "N/A")
+        self.assertEqual(result["overallScore"], 75)
 
     def test_public_statement_table_parser_maps_annual_rows(self):
         page = """

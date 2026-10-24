@@ -590,6 +590,86 @@ def _technical_analysis(symbol: str, rows: list[dict[str, float | str]], nifty_r
     }
 
 
+def _technical_from_scanner(row: dict[str, Any], message: str) -> dict[str, Any]:
+    """Build a clearly partial analyzer from the current public scanner row.
+
+    This is the Render-safe fallback when a chart provider rate-limits the
+    server.  It only surfaces values the scanner actually published; candle-
+    derived indicators remain N/A rather than being reverse engineered.
+    """
+
+    price = _finite(row.get("price"))
+    rsi = _finite(row.get("rsi"))
+    macd = _finite(row.get("macd"))
+    macd_signal = _finite(row.get("macdSignal"))
+    macd_histogram = macd - macd_signal if macd is not None and macd_signal is not None else None
+    relative_volume = _finite(row.get("relativeVolume"))
+    adx = _finite(row.get("adx"))
+    position52 = _finite(row.get("position52w"))
+    score = _finite(row.get("technicalScore"))
+    if score is None:
+        score = _finite(row.get("score"))
+
+    if rsi is None:
+        rsi_signal, rsi_points, rsi_analysis = "N/A", 0, "Current RSI was not published for this symbol."
+    elif 50 <= rsi <= 70:
+        rsi_signal, rsi_points, rsi_analysis = "BULLISH", 2, f"Bullish momentum zone ({rsi:.1f}) — scanner reading."
+    elif rsi > 70:
+        rsi_signal, rsi_points, rsi_analysis = "BEARISH", -2, f"Overbought zone ({rsi:.1f}) — pullback risk is elevated."
+    elif rsi < 30:
+        rsi_signal, rsi_points, rsi_analysis = "BULLISH", 1, f"Oversold zone ({rsi:.1f}) — rebound context only."
+    else:
+        rsi_signal, rsi_points, rsi_analysis = "NEUTRAL", 0, f"RSI {rsi:.1f} is between momentum and oversold zones."
+    indicators: list[dict[str, Any]] = [{"key": "rsi", "label": "RSI (14)", "value": _round(rsi, 1), "display": _display_number(rsi, 1), "signal": rsi_signal, "points": rsi_points, "analysis": rsi_analysis}]
+
+    if macd_histogram is None:
+        macd_signal_label, macd_points, macd_analysis = "N/A", 0, "MACD values were not published for this symbol."
+    elif macd_histogram > 0:
+        macd_signal_label, macd_points, macd_analysis = "BULLISH", 2, f"MACD is above its signal line; histogram {macd_histogram:+.3f}."
+    else:
+        macd_signal_label, macd_points, macd_analysis = "BEARISH", -2, f"MACD is below its signal line; histogram {macd_histogram:+.3f}."
+    indicators.append({"key": "macd", "label": "MACD (12,26,9)", "value": _round(macd), "signalValue": _round(macd_signal), "histogram": _round(macd_histogram, 3), "display": f"{macd:.3f} / sig {macd_signal:.3f}" if macd is not None and macd_signal is not None else "N/A", "signal": macd_signal_label, "points": macd_points, "analysis": macd_analysis})
+
+    volume_signal, volume_points = _trend_signal(relative_volume, bullish=lambda value: value >= 1.3, bearish=lambda value: value < 0.7)
+    indicators.append({"key": "volume", "label": "Volume", "value": _round(relative_volume, 2), "display": f"{relative_volume:.2f}x avg" if relative_volume is not None else "N/A", "signal": volume_signal, "points": volume_points + (1 if relative_volume is not None and relative_volume >= 2 else 0), "analysis": f"Current scanner relative volume is {relative_volume:.2f}x." if relative_volume is not None else "Relative volume was not published."})
+    indicators.append({"key": "beta", "label": "Beta (vs Nifty)", "value": None, "display": "N/A", "signal": "N/A", "points": 0, "analysis": "Beta requires aligned historical returns; the chart provider is currently rate-limited."})
+
+    moving_averages: list[dict[str, Any]] = []
+    ma_fields = [("sma20", "SMA 20"), ("sma50", "SMA 50"), ("sma200", "SMA 200"), ("ema9", "EMA 9"), ("ema20", "EMA 20"), ("ema50", "EMA 50"), ("ema200", "EMA 200"), ("dma25", "DMA 25 (Displaced)")]
+    for key, label in ma_fields:
+        value = _finite(row.get(key))
+        delta = ((price / value) - 1) * 100 if price is not None and value else None
+        signal = "N/A" if value is None or price is None else "BULLISH" if price >= value else "BEARISH"
+        moving_averages.append({"key": key, "label": label, "value": _round(value), "display": _display_number(value, 2, "₹"), "deltaPercent": _round(delta, 1), "signal": signal, "relation": "Above" if delta is not None and delta >= 0 else "Below" if delta is not None else "Unavailable"})
+        if key != "ema9" and key != "dma25":
+            if value is None:
+                ma_signal, ma_points, ma_analysis = "N/A", 0, f"{label} was not published for this symbol."
+            elif price is None:
+                ma_signal, ma_points, ma_analysis = "N/A", 0, "Current price was not published."
+            elif price > value * 1.03:
+                ma_signal, ma_points, ma_analysis = "BULLISH", 2, f"Price is {((price / value) - 1) * 100:+.1f}% above {label}."
+            elif price < value * 0.97:
+                ma_signal, ma_points, ma_analysis = "BEARISH", -2, f"Price is {((price / value) - 1) * 100:+.1f}% below {label}."
+            else:
+                ma_signal, ma_points, ma_analysis = "NEUTRAL", 0, f"Price is close to {label}."
+            indicators.append({"key": key, "label": label, "value": _round(value), "display": _display_number(value, 2, "₹"), "signal": ma_signal, "points": ma_points, "analysis": ma_analysis})
+
+    indicators.append({"key": "dma25", "label": "DMA 25 (Displaced)", "value": None, "display": "N/A", "signal": "N/A", "points": 0, "analysis": "Displaced DMA requires historical candles; unavailable in the scanner fallback."})
+
+    adx_signal, adx_points = _trend_signal(adx, bullish=lambda value: value >= 25, bearish=lambda value: value < 15)
+    indicators.append({"key": "adx", "label": "ADX (14)", "value": _round(adx, 1), "display": _display_number(adx, 1), "signal": adx_signal, "points": adx_points, "analysis": f"ADX {adx:.1f} from the current scanner row." if adx is not None else "ADX was not published."})
+    for key, label, text in [
+        ("bollinger", "Bollinger Bands", "Requires a historical close series; unavailable in the rate-limited fallback."),
+        ("stochastic", "Stochastic (14,3)", "Requires a historical high/low series; unavailable in the rate-limited fallback."),
+        ("obv", "OBV", "Requires a historical close and volume series; unavailable in the rate-limited fallback."),
+        ("delivery", "Delivery %", "Actual NSE delivery percentage requires an authorised bhavcopy/delivery feed."),
+    ]:
+        indicators.append({"key": key, "label": label, "value": None, "display": "N/A", "signal": "N/A", "points": 0, "analysis": text})
+
+    strategy_inputs = {"price": price, "rsi": rsi, "macdHistogram": macd_histogram, "relativeVolume": relative_volume, "adx": adx, "sma20": _finite(row.get("sma20")), "sma50": _finite(row.get("sma50")), "sma200": _finite(row.get("sma200")), "ema20": _finite(row.get("ema20")), "ema50": _finite(row.get("ema50")), "ema200": _finite(row.get("ema200")), "bollingerPosition": None, "stochasticK": None, "position52w": position52, "resistance20": None, "return20d": None, "qualityScore": row.get("fundamentalScore"), "score": row.get("score"), "roe": row.get("roe"), "revenueGrowth": row.get("revenueGrowth"), "pe": row.get("pe"), "bookValue": row.get("pb")}
+    return {"status": "PARTIAL" if indicators else "UNAVAILABLE", "source": "TRADINGVIEW_PUBLIC_SCANNER", "ticker": row.get("symbol"), "fetchedAt": _now_iso(), "price": _round(price), "changePercent": _round(_finite(row.get("change")), 2), "historyPoints": 0, "overallScore": round(score) if score is not None else None, "overallSignal": row.get("technicalRatingLabel") or row.get("signal") or "UNAVAILABLE", "trend": row.get("trend") or "Unavailable", "indicators": indicators, "movingAverages": moving_averages, "strategies": _build_strategies(strategy_inputs), "levels": {"atr14": None, "support20": None, "resistance20": None, "high52": _finite(row.get("high52")), "low52": _finite(row.get("low52")), "position52w": position52}, "history": [], "message": message}
+
+
 def _beta(asset_rows: list[dict[str, float | str]], market_rows: list[dict[str, float | str]]) -> float | None:
     asset = {str(row["date"]): float(row["close"]) for row in asset_rows}
     market = {str(row["date"]): float(row["close"]) for row in market_rows}
@@ -960,8 +1040,8 @@ async def load_stock_analysis(row: dict[str, Any]) -> dict[str, Any]:
     )
     errors: list[str] = []
     if isinstance(history_result, Exception):
-        technical = _unavailable("technical", f"Public price history unavailable: {history_result}")
-        errors.append("technical")
+        technical = _technical_from_scanner(row, f"Historical price history unavailable: {history_result}. Current TradingView scanner fields are shown; candle-derived indicators remain N/A.")
+        errors.append("technical_history")
     else:
         ticker, history = history_result
         nifty_history = None if isinstance(nifty_result, Exception) else nifty_result
