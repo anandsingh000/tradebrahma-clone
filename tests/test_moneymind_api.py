@@ -121,6 +121,7 @@ class MoneyMindApiTests(unittest.TestCase):
         self.assertEqual(payload["universeCount"], 2)
         self.assertTrue(payload["rows"])
         self.assertEqual(payload["rows"][0]["fundamentals"]["status"], "VERIFIED")
+        self.assertEqual(payload["rows"][0]["marketCapCr"], 120000)
 
     def test_research_stock_detail_includes_detailed_analyzer_sections(self):
         stock = {

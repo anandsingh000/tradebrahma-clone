@@ -232,6 +232,7 @@ def to_moneymind_stock(row: dict[str, Any]) -> dict[str, Any]:
         "sector": row["sector"],
         "industry": row["industry"],
         "marketCap": row["marketCap"],
+        "marketCapCr": row.get("marketCapCr"),
         "score": row.get("score") or 0,
         "signal": row.get("signal") or "UNAVAILABLE",
         "price": row.get("price"),
