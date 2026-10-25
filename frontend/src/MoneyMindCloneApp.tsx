@@ -764,6 +764,147 @@ function SectionHeader({ title, icon, description, action }: { title: string; ic
   return <div className="mm-section-header"><div><h1>{icon && <span>{icon} </span>}{title}</h1><p>{description}</p></div>{action}</div>;
 }
 
+type StockFilterState = {
+  marketCaps: string[];
+  signals: string[];
+  trends: string[];
+  strategies: string[];
+  changeDirections: string[];
+  minScore: string;
+  minRoe: string;
+  maxPe: string;
+  liveOnly: boolean;
+};
+
+const EMPTY_STOCK_FILTERS: StockFilterState = {
+  marketCaps: [],
+  signals: [],
+  trends: [],
+  strategies: [],
+  changeDirections: [],
+  minScore: '',
+  minRoe: '',
+  maxPe: '',
+  liveOnly: false,
+};
+
+const STOCK_CAP_OPTIONS = ['Large', 'Mid', 'Small', 'Micro'];
+
+function uniqueFilterOptions(values: Array<string | null | undefined>) {
+  return [...new Set(values.filter((value): value is string => Boolean(value)).map(value => value.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+}
+
+function prettyFilterLabel(value: string) {
+  return value.replaceAll('_', ' ').replace(/\b\w/g, character => character.toUpperCase());
+}
+
+function useStockFilters(sourceRows: Stock[], query: string) {
+  const [filters, setFilters] = useState<StockFilterState>(EMPTY_STOCK_FILTERS);
+  const [open, setOpen] = useState(false);
+  const filteredRows = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const minScore = filters.minScore === '' ? null : Number(filters.minScore);
+    const minRoe = filters.minRoe === '' ? null : Number(filters.minRoe);
+    const maxPe = filters.maxPe === '' ? null : Number(filters.maxPe);
+    return sourceRows.filter(stock => {
+      if (needle && !`${stock.symbol} ${stock.name} ${stock.industry} ${stock.sector}`.toLowerCase().includes(needle)) return false;
+      if (filters.marketCaps.length && !filters.marketCaps.includes(stock.marketCap)) return false;
+      if (filters.signals.length && !filters.signals.includes(stock.signal)) return false;
+      if (filters.trends.length && !filters.trends.includes(stock.trend)) return false;
+      if (filters.strategies.length && !filters.strategies.some(strategy => stock.strategies.includes(strategy))) return false;
+      if (filters.changeDirections.length) {
+        const direction = stock.change > 0 ? 'positive' : stock.change < 0 ? 'negative' : 'unchanged';
+        if (!filters.changeDirections.includes(direction)) return false;
+      }
+      if (minScore !== null && (!Number.isFinite(minScore) || stock.score < minScore)) return false;
+      if (minRoe !== null && (!Number.isFinite(minRoe) || stock.roe === null || stock.roe === undefined || stock.roe < minRoe)) return false;
+      if (maxPe !== null && (!Number.isFinite(maxPe) || stock.pe === null || stock.pe === undefined || stock.pe > maxPe)) return false;
+      if (filters.liveOnly && !stock.isLive) return false;
+      return true;
+    });
+  }, [filters, query, sourceRows]);
+
+  const activeCount = useMemo(() => {
+    return filters.marketCaps.length + filters.signals.length + filters.trends.length + filters.strategies.length + filters.changeDirections.length
+      + (filters.minScore !== '' ? 1 : 0) + (filters.minRoe !== '' ? 1 : 0) + (filters.maxPe !== '' ? 1 : 0) + (filters.liveOnly ? 1 : 0) + (query.trim() ? 1 : 0);
+  }, [filters, query]);
+
+  const reset = useCallback(() => setFilters(EMPTY_STOCK_FILTERS), []);
+  return { filters, setFilters, filteredRows, activeCount, open, setOpen, reset };
+}
+
+function StockFilterMenu({
+  sourceRows,
+  query,
+  onQueryChange,
+  filters,
+  onFiltersChange,
+  activeCount,
+  open,
+  onToggle,
+  onReset,
+}: {
+  sourceRows: Stock[];
+  query: string;
+  onQueryChange: (value: string) => void;
+  filters: StockFilterState;
+  onFiltersChange: (next: StockFilterState) => void;
+  activeCount: number;
+  open: boolean;
+  onToggle: () => void;
+  onReset: () => void;
+}) {
+  const signals = uniqueFilterOptions(sourceRows.map(stock => stock.signal));
+  const trends = uniqueFilterOptions(sourceRows.map(stock => stock.trend));
+  const strategies = uniqueFilterOptions(sourceRows.flatMap(stock => stock.strategies));
+  const toggleOption = (key: 'marketCaps' | 'signals' | 'trends' | 'strategies' | 'changeDirections', value: string, checked: boolean) => {
+    const current = filters[key];
+    onFiltersChange({ ...filters, [key]: checked ? [...current, value] : current.filter(item => item !== value) });
+  };
+  const options = (key: 'marketCaps' | 'signals' | 'trends' | 'strategies', values: string[]) => (
+    <div className="mm-filter-options">{values.length ? values.map(value => <label key={value}><input type="checkbox" checked={filters[key].includes(value)} onChange={event => toggleOption(key, value, event.target.checked)} /><span>{prettyFilterLabel(value)}</span></label>) : <span className="mm-filter-empty">No values in this tab</span>}</div>
+  );
+
+  return <div className="mm-filter-menu">
+    <button type="button" className={`mm-secondary-button mm-filter-trigger ${activeCount ? 'active' : ''}`} onClick={onToggle} aria-expanded={open} aria-haspopup="dialog">☷ Filters{activeCount ? ` · ${activeCount}` : ''}</button>
+    {open && <div className="mm-filter-panel" role="dialog" aria-label="Filter this tab">
+      <div className="mm-filter-panel-heading"><div><strong>Filter this tab</strong><small>Tick or untick options. Results update automatically.</small></div><button type="button" className="mm-modal-close" onClick={onToggle} aria-label="Close filters">✕</button></div>
+      <label className="mm-filter-search">Search symbol or company<input value={query} onChange={event => onQueryChange(event.target.value)} placeholder="RELIANCE, Tata, HDFC…" /></label>
+      <div className="mm-filter-section"><span className="mm-filter-label">Market Cap</span>{options('marketCaps', STOCK_CAP_OPTIONS)}</div>
+      <div className="mm-filter-section"><span className="mm-filter-label">Signal</span>{options('signals', signals)}</div>
+      <div className="mm-filter-section"><span className="mm-filter-label">Trend</span>{options('trends', trends)}</div>
+      <div className="mm-filter-section"><span className="mm-filter-label">Strategy tags</span>{options('strategies', strategies)}</div>
+      <div className="mm-filter-section"><span className="mm-filter-label">Daily change</span><div className="mm-filter-options"><label><input type="checkbox" checked={filters.changeDirections.includes('positive')} onChange={event => toggleOption('changeDirections', 'positive', event.target.checked)} /><span>Gainers</span></label><label><input type="checkbox" checked={filters.changeDirections.includes('negative')} onChange={event => toggleOption('changeDirections', 'negative', event.target.checked)} /><span>Losers</span></label><label><input type="checkbox" checked={filters.changeDirections.includes('unchanged')} onChange={event => toggleOption('changeDirections', 'unchanged', event.target.checked)} /><span>Unchanged</span></label></div></div>
+      <div className="mm-filter-numeric"><label>Min score<input type="number" min="0" max="100" step="1" value={filters.minScore} onChange={event => onFiltersChange({ ...filters, minScore: event.target.value })} placeholder="Any" /></label><label>Min ROE %<input type="number" step="0.1" value={filters.minRoe} onChange={event => onFiltersChange({ ...filters, minRoe: event.target.value })} placeholder="Any" /></label><label>Max P/E<input type="number" min="0" step="0.1" value={filters.maxPe} onChange={event => onFiltersChange({ ...filters, maxPe: event.target.value })} placeholder="Any" /></label></div>
+      <label className="mm-filter-check"><input type="checkbox" checked={filters.liveOnly} onChange={event => onFiltersChange({ ...filters, liveOnly: event.target.checked })} /><span>Show only live-quote rows</span></label>
+      <div className="mm-filter-panel-actions"><button type="button" className="mm-secondary-button" onClick={onReset}>Clear all</button><span>{activeCount ? `${activeCount} active filters` : 'No filters selected'} · {sourceRows.length} source rows</span></div>
+    </div>}
+  </div>;
+}
+
+function DirectoryFilterMenu({
+  options,
+  activeCount,
+  open,
+  onToggle,
+  onReset,
+}: {
+  options: Array<{ label: string; checked: boolean; onChange: (checked: boolean) => void }>;
+  activeCount: number;
+  open: boolean;
+  onToggle: () => void;
+  onReset: () => void;
+}) {
+  return <div className="mm-filter-menu">
+    <button type="button" className={`mm-secondary-button mm-filter-trigger ${activeCount ? 'active' : ''}`} onClick={onToggle} aria-expanded={open} aria-haspopup="dialog">☷ Filters{activeCount ? ` · ${activeCount}` : ''}</button>
+    {open && <div className="mm-filter-panel mm-directory-filter-panel" role="dialog" aria-label="Filter this tab">
+      <div className="mm-filter-panel-heading"><div><strong>Filter this tab</strong><small>Tick or untick the directory options.</small></div><button type="button" className="mm-modal-close" onClick={onToggle} aria-label="Close filters">✕</button></div>
+      <div className="mm-filter-section"><span className="mm-filter-label">Directory options</span><div className="mm-filter-options">{options.map(option => <label key={option.label}><input type="checkbox" checked={option.checked} onChange={event => option.onChange(event.target.checked)} /><span>{option.label}</span></label>)}</div></div>
+      <div className="mm-filter-panel-actions"><button type="button" className="mm-secondary-button" onClick={onReset}>Clear all</button><span>{activeCount ? `${activeCount} active filters` : 'No filters selected'}</span></div>
+    </div>}
+  </div>;
+}
+
 function DisclaimerBar({ onOpen }: { onOpen: () => void }) {
   return <div className="mm-disclaimer-bar"><span className="mm-disclaimer-icon">⚠️</span><span><strong>Disclaimer:</strong> This tool is for educational &amp; informational purposes only and is <strong>NOT registered with SEBI</strong> as a Research Analyst or Investment Adviser. It does not constitute investment advice. <button type="button" onClick={onOpen}>Read full disclaimer</button></span></div>;
 }
@@ -798,12 +939,15 @@ function UniverseTable({ rows }: { rows: UniverseRow[] }) {
 
 function UniverseView() {
   const [query, setQuery] = useState('');
-  const [exchange, setExchange] = useState('all');
+  const [exchanges, setExchanges] = useState<string[]>([]);
+  const [liveOnly, setLiveOnly] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [payload, setPayload] = useState<UniversePayload | null>(null);
   const [status, setStatus] = useState<FeedStatus>('loading');
   const [error, setError] = useState('');
   const pageSize = 50;
+  const exchange = exchanges.length === 1 ? exchanges[0] : 'all';
 
   useEffect(() => {
     const controller = new AbortController();
@@ -822,20 +966,22 @@ function UniverseView() {
   const totalPages = Math.max(1, Math.ceil((payload?.total ?? 0) / pageSize));
   const changePage = (next: number) => setPage(Math.min(totalPages, Math.max(1, next)));
   const onQuery = (value: string) => { setQuery(value); setPage(1); };
-  const onExchange = (value: string) => { setExchange(value); setPage(1); };
+  const onExchange = (value: string, checked: boolean) => { setExchanges(current => checked ? [...new Set([...current, value])] : current.filter(item => item !== value)); setPage(1); };
+  const visibleRows = payload?.rows.filter(row => !liveOnly || row.isLive) ?? [];
+  const resetFilters = () => { setExchanges([]); setLiveOnly(false); setFilterOpen(false); setPage(1); };
 
   return <>
-    <SectionHeader title="All NSE/BSE Stocks" icon="🧾" description="Full public equity universe · 50 rows per page · live quotes loaded only for the visible page" />
+    <SectionHeader title="All NSE/BSE Stocks" icon="🧾" description="Full public equity universe · 50 rows per page · live quotes loaded only for the visible page" action={<DirectoryFilterMenu options={[{ label: 'NSE listings', checked: exchanges.includes('NSE'), onChange: checked => onExchange('NSE', checked) }, { label: 'BSE listings', checked: exchanges.includes('BSE'), onChange: checked => onExchange('BSE', checked) }, { label: 'Live quotes only on this page', checked: liveOnly, onChange: checked => setLiveOnly(checked) }]} activeCount={exchanges.length + (liveOnly ? 1 : 0)} open={filterOpen} onToggle={() => setFilterOpen(value => !value)} onReset={resetFilters} />} />
     <div className="mm-control-card">
-      <div className="mm-control-row"><label>Search symbol or company<input value={query} onChange={event => onQuery(event.target.value)} placeholder="RELIANCE, Tata, HDFC…" /></label><label>Exchange<select value={exchange} onChange={event => onExchange(event.target.value)}><option value="all">NSE + BSE</option><option value="NSE">NSE</option><option value="BSE">BSE</option></select></label></div>
-      <div className="mm-control-actions"><button type="button" className="mm-secondary-button" onClick={() => { setQuery(''); setExchange('all'); setPage(1); }}>Reset filters</button><span className="mm-filter-count">{payload?.total ?? '—'} matching listings · universe {payload?.universeCount ?? '—'}</span></div>
+      <div className="mm-control-row"><label>Search symbol or company<input value={query} onChange={event => onQuery(event.target.value)} placeholder="RELIANCE, Tata, HDFC…" /></label></div>
+      <div className="mm-control-actions"><button type="button" className="mm-secondary-button" onClick={() => { setQuery(''); resetFilters(); }}>Reset filters</button><span className="mm-filter-count">{payload?.total ?? '—'} matching listings · universe {payload?.universeCount ?? '—'}</span></div>
     </div>
     {status === 'loading' && <div className="mm-screener-status loading">◌ Loading the complete NSE/BSE instrument master…</div>}
     {status === 'error' && <div className="mm-screener-status error">⚠ {error}</div>}
     {status === 'ready' && payload && <>
       <div className="mm-stat-row"><StatCard label="Universe" value={payload.universeCount.toLocaleString('en-IN')} subtitle="Public equity instruments" tone="accent" /><StatCard label="Matching" value={payload.total.toLocaleString('en-IN')} subtitle={`${payload.exchange === 'ALL' ? 'NSE + BSE' : payload.exchange} filter`} tone="blue" /><StatCard label="Page" value={`${payload.page}/${totalPages}`} subtitle={`${payload.count} rows shown`} tone="teal" /><StatCard label="Quote mode" value={payload.isLive ? 'LIVE' : 'LIST'} subtitle={payload.isLive ? 'Visible page quoted' : 'Connect Upstox for LTP'} tone="green" /></div>
       <div className="mm-inline-disclaimer">ℹ️ Instrument identity comes from the public Upstox NSE/BSE master. Fundamental scores, RSI, trend and strategy tags are not invented for rows where a research dataset is unavailable.</div>
-      <UniverseTable rows={payload.rows} />
+       <UniverseTable rows={visibleRows} />
       <div className="mm-pagination"><button type="button" className="mm-secondary-button" disabled={payload.page <= 1} onClick={() => changePage(payload.page - 1)}>‹ Previous</button><span>Page {payload.page} of {totalPages}</span><button type="button" className="mm-secondary-button" disabled={payload.page >= totalPages} onClick={() => changePage(payload.page + 1)}>Next ›</button></div>
     </>}
   </>;
@@ -847,7 +993,9 @@ function AllInstrumentsTable({ rows }: { rows: UniverseRow[] }) {
 
 function AllInstrumentsView() {
   const [query, setQuery] = useState('');
-  const [exchange, setExchange] = useState('all');
+  const [exchanges, setExchanges] = useState<string[]>([]);
+  const [liveOnly, setLiveOnly] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
   const [segment, setSegment] = useState('all');
   const [category, setCategory] = useState('all');
   const [instrumentType, setInstrumentType] = useState('');
@@ -856,6 +1004,7 @@ function AllInstrumentsView() {
   const [status, setStatus] = useState<FeedStatus>('loading');
   const [error, setError] = useState('');
   const pageSize = 50;
+  const exchange = exchanges.length === 1 ? exchanges[0] : 'all';
 
   useEffect(() => {
     const controller = new AbortController();
@@ -874,15 +1023,17 @@ function AllInstrumentsView() {
 
   const totalPages = Math.max(1, Math.ceil((payload?.total ?? 0) / pageSize));
   const changePage = (next: number) => setPage(Math.min(totalPages, Math.max(1, next)));
-  const reset = () => { setQuery(''); setExchange('all'); setSegment('all'); setCategory('all'); setInstrumentType(''); setPage(1); };
+  const reset = () => { setQuery(''); setExchanges([]); setLiveOnly(false); setFilterOpen(false); setSegment('all'); setCategory('all'); setInstrumentType(''); setPage(1); };
   const updateFilter = (setter: (value: string) => void, value: string) => { setter(value); setPage(1); };
   const segments = payload?.availableSegments ?? ['BCD_FO', 'BSE_EQ', 'BSE_FO', 'BSE_INDEX', 'NCD_FO', 'NSE_COM', 'NSE_EQ', 'NSE_FO', 'NSE_INDEX'];
   const categories = payload?.availableCategories ?? ['bond', 'commodity', 'currency', 'derivative', 'equity', 'etf', 'index', 'mutual_fund', 'other'];
+  const visibleRows = payload?.rows.filter(row => !liveOnly || row.isLive) ?? [];
+  const toggleExchange = (value: string, checked: boolean) => { setExchanges(current => checked ? [...new Set([...current, value])] : current.filter(item => item !== value)); setPage(1); };
 
   return <>
-    <SectionHeader title="All Instruments" icon="🗂️" description="Literal NSE/BSE instrument master · equities, funds, bonds, indexes, futures/options, currency and commodity contracts · 50 rows per page" />
+    <SectionHeader title="All Instruments" icon="🗂️" description="Literal NSE/BSE instrument master · equities, funds, bonds, indexes, futures/options, currency and commodity contracts · 50 rows per page" action={<DirectoryFilterMenu options={[{ label: 'NSE instruments', checked: exchanges.includes('NSE'), onChange: checked => toggleExchange('NSE', checked) }, { label: 'BSE instruments', checked: exchanges.includes('BSE'), onChange: checked => toggleExchange('BSE', checked) }, { label: 'Live quotes only on this page', checked: liveOnly, onChange: checked => setLiveOnly(checked) }]} activeCount={exchanges.length + (liveOnly ? 1 : 0)} open={filterOpen} onToggle={() => setFilterOpen(value => !value)} onReset={reset} />} />
     <div className="mm-control-card">
-      <div className="mm-control-row"><label>Search symbol, name or ISIN<input value={query} onChange={event => updateFilter(setQuery, event.target.value)} placeholder="RELIANCE, NIFTY, ETF, ISIN…" /></label><label>Exchange<select value={exchange} onChange={event => updateFilter(setExchange, event.target.value)}><option value="all">NSE + BSE</option><option value="NSE">NSE</option><option value="BSE">BSE</option></select></label><label>Segment<select value={segment} onChange={event => updateFilter(setSegment, event.target.value)}><option value="all">All segments</option>{segments.map(value => <option key={value} value={value}>{value}</option>)}</select></label></div>
+      <div className="mm-control-row"><label>Search symbol, name or ISIN<input value={query} onChange={event => updateFilter(setQuery, event.target.value)} placeholder="RELIANCE, NIFTY, ETF, ISIN…" /></label><label>Segment<select value={segment} onChange={event => updateFilter(setSegment, event.target.value)}><option value="all">All segments</option>{segments.map(value => <option key={value} value={value}>{value}</option>)}</select></label></div>
       <div className="mm-control-row"><label>Instrument class<select value={category} onChange={event => updateFilter(setCategory, event.target.value)}><option value="all">All classes</option>{categories.map(value => <option key={value} value={value}>{formatInstrumentClass(value)}</option>)}</select></label><label>Instrument type<input value={instrumentType} onChange={event => updateFilter(setInstrumentType, event.target.value)} placeholder="EQ, FUT, CE, PE…" /></label></div>
       <div className="mm-control-actions"><button type="button" className="mm-secondary-button" onClick={reset}>Reset filters</button><span className="mm-filter-count">{payload?.total ?? '—'} matching instruments · catalog {payload?.catalogCount ?? '—'}</span></div>
     </div>
@@ -891,7 +1042,7 @@ function AllInstrumentsView() {
     {status === 'ready' && payload && <>
       <div className="mm-stat-row"><StatCard label="Catalog" value={payload.catalogCount.toLocaleString('en-IN')} subtitle="Every public master row" tone="accent" /><StatCard label="Matching" value={payload.total.toLocaleString('en-IN')} subtitle={`${payload.exchange === 'ALL' ? 'NSE + BSE' : payload.exchange} · ${payload.category === 'all' ? 'all classes' : formatInstrumentClass(payload.category)}`} tone="blue" /><StatCard label="Page" value={`${payload.page}/${totalPages}`} subtitle={`${payload.count} rows shown`} tone="teal" /><StatCard label="Quote mode" value={payload.isLive ? 'LIVE' : 'LIST'} subtitle={payload.isLive ? 'Visible page quoted' : 'Connect Upstox for LTP'} tone="green" /></div>
       <div className="mm-inline-disclaimer">ℹ️ This view does not merge cross-listed or derivative contracts. Each exchange instrument key remains a separate row, with expiry, strike and lot size shown when the public master provides them.</div>
-      <AllInstrumentsTable rows={payload.rows} />
+       <AllInstrumentsTable rows={visibleRows} />
       <div className="mm-pagination"><button type="button" className="mm-secondary-button" disabled={payload.page <= 1} onClick={() => changePage(payload.page - 1)}>‹ Previous</button><span>Page {payload.page} of {totalPages}</span><button type="button" className="mm-secondary-button" disabled={payload.page >= totalPages} onClick={() => changePage(payload.page + 1)}>Next ›</button></div>
     </>}
   </>;
@@ -902,26 +1053,28 @@ function SectorScreener({ stocks, onSelect, onRefresh, refreshing }: { stocks: S
   const [strategy, setStrategy] = useState('all');
   const [cap, setCap] = useState('all');
   const [applied, setApplied] = useState({ sector: 'banking_all', strategy: 'all', cap: 'all' });
-  const screener = useMoneyMindScreener('sector_screener', applied, stocks);
-  const rows = screener.rows;
+  const [query, setQuery] = useState('');
+  const screener = useMoneyMindScreener('sector_screener', { ...applied, query }, stocks);
+  const stockFilters = useStockFilters(screener.rows, query);
+  const rows = stockFilters.filteredRows;
   const avgScore = rows.length ? Math.round(rows.reduce((total, row) => total + row.score, 0) / rows.length) : 0;
   const avgPe = rows.length ? rows.reduce((total, row) => total + (row.pe ?? 0), 0) / rows.filter(row => row.pe !== null).length : 0;
   const sectorName = SECTOR_OPTIONS.find(([value]) => value === applied.sector)?.[1].replace(/^[^ ]+ /, '') ?? 'All sectors';
   const refresh = async () => { screener.refresh(); await onRefresh(); };
 
   return <>
-    <SectionHeader title="Sector Screener" icon="🏭" description="Research-ranked stocks by sector · sorted by score · strategy filter · market-cap tier · real-time quote context" />
+    <SectionHeader title="Sector Screener" icon="🏭" description="Research-ranked stocks by sector · sorted by score · strategy filter · market-cap tier · real-time quote context" action={<div className="mm-section-actions"><StockFilterMenu sourceRows={screener.rows} query={query} onQueryChange={setQuery} filters={stockFilters.filters} onFiltersChange={stockFilters.setFilters} activeCount={stockFilters.activeCount} open={stockFilters.open} onToggle={() => stockFilters.setOpen(value => !value)} onReset={() => { setQuery(''); stockFilters.reset(); }} /><button type="button" className="mm-secondary-button" onClick={() => { void refresh(); }} disabled={refreshing}>↻ {refreshing ? 'Refreshing…' : 'Refresh'}</button></div>} />
     <div className="mm-control-card">
       <div className="mm-control-row"><label>Sector<select value={sector} onChange={event => setSector(event.target.value)}>{SECTOR_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label></div>
       <div className="mm-control-row"><span className="mm-control-label">Strategy</span><div className="mm-pill-group">{[['all', '🎯 All Strategies'], ['swing', '🔀 Swing Trading'], ['long_term', '📈 Long Term'], ['bullish_trend', '🟢 Bullish Trend'], ['growth', '🚀 Growth'], ['value', '💰 Value'], ['momentum', '⚡ Momentum'], ['quality', '🏆 Quality']].map(([value, label]) => <button type="button" key={value} className={strategy === value ? 'active' : ''} onClick={() => setStrategy(value)}>{label}</button>)}</div></div>
       <div className="mm-control-row"><span className="mm-control-label">Market Cap</span><div className="mm-pill-group">{[['all', 'All Caps'], ['large', 'Large Cap'], ['mid', 'Mid Cap'], ['small', 'Small Cap'], ['micro', 'Micro Cap']].map(([value, label]) => <button type="button" key={value} className={cap === value ? 'active' : ''} onClick={() => setCap(value)}>{label}</button>)}</div></div>
-     <div className="mm-control-actions"><button type="button" className="mm-primary-button" onClick={() => setApplied({ sector, strategy, cap })}>▶ Screen Sector</button><button type="button" className="mm-secondary-button" onClick={() => { setApplied({ sector, strategy, cap }); void onRefresh(); }} disabled={refreshing}>↻ {refreshing ? 'Refreshing…' : 'Force Refresh'}</button></div>
+      <div className="mm-control-actions"><button type="button" className="mm-primary-button" onClick={() => setApplied({ sector, strategy, cap })}>▶ Screen Sector</button><button type="button" className="mm-secondary-button" onClick={() => { setApplied({ sector, strategy, cap }); void onRefresh(); }} disabled={refreshing}>↻ {refreshing ? 'Refreshing…' : 'Force Refresh'}</button></div>
     </div>
-     <ScreenerStatus status={screener.status} error={screener.error} lastUpdated={screener.lastUpdated} dataSource={screener.dataSource} onRetry={() => screener.refresh()} />
-     <div className="mm-mini-notice">{rows.length} stocks · high to low · API query · refreshed on demand</div>
+      <ScreenerStatus status={screener.status} error={screener.error} lastUpdated={screener.lastUpdated} dataSource={screener.dataSource} onRetry={() => screener.refresh()} />
+      <div className="mm-section-heading-line"><div><h2>{sectorName}</h2><p>{strategy === 'all' ? '🎯 All Strategies' : strategy} · {cap === 'all' ? 'All Caps' : cap}</p></div></div>
+      <div className="mm-mini-notice">{rows.length} stocks shown · {screener.rows.length} API rows · high to low · refreshed on demand</div>
     <div className="mm-inline-disclaimer">⚠️ This is auto-generated technical analysis for educational purposes only. NOT investment advice. NOT SEBI registered. Consult a SEBI-registered advisor before trading. Past performance ≠ future results. <button type="button">Full disclaimer</button></div>
-     <div className="mm-section-heading-line"><div><h2>{sectorName}</h2><p>{strategy === 'all' ? '🎯 All Strategies' : strategy} · {cap === 'all' ? 'All Caps' : cap}</p></div><button type="button" className="mm-secondary-button" onClick={() => { void refresh(); }} disabled={refreshing}>↻ {refreshing ? 'Refreshing…' : 'Refresh'}</button></div>
-    <div className="mm-stat-row"><StatCard label="Stocks Found" value={rows.length} subtitle="Sorted by score" tone="accent" /><StatCard label="Avg Score" value={`${avgScore}/100`} subtitle="Strategy strength" tone="blue" /><StatCard label="Avg P/E" value={avgPe ? `${avgPe.toFixed(1)}x` : '—'} subtitle="Trailing P/E" tone="purple" /><StatCard label="Bullish Signals" value={rows.filter(row => row.signal.includes('BULL')).length} subtitle="Active" tone="green" /><StatCard label="Strong Uptrend" value={rows.filter(row => row.trend.includes('Strong')).length} subtitle="Bullish structure" tone="amber" /></div>
+     <div className="mm-stat-row"><StatCard label="Stocks Found" value={rows.length} subtitle="Sorted by score" tone="accent" /><StatCard label="Avg Score" value={`${avgScore}/100`} subtitle="Strategy strength" tone="blue" /><StatCard label="Avg P/E" value={avgPe ? `${avgPe.toFixed(1)}x` : '—'} subtitle="Trailing P/E" tone="purple" /><StatCard label="Bullish Signals" value={rows.filter(row => row.signal.includes('BULL')).length} subtitle="Active" tone="green" /><StatCard label="Strong Uptrend" value={rows.filter(row => row.trend.includes('Strong')).length} subtitle="Bullish structure" tone="amber" /></div>
     <StockTable rows={rows} onSelect={onSelect} />
      <div className="mm-insight">💡 <strong>Sector Insight — {sectorName}:</strong> Showing {rows.length} rows from the scored research dataset · sorted by score high to low. Use <strong>All NSE/BSE Stocks</strong> for the complete public instrument directory.</div>
   </>;
@@ -930,16 +1083,16 @@ function SectorScreener({ stocks, onSelect, onRefresh, refreshing }: { stocks: S
 function GenericScreener({ view, stocks, onSelect, onRefresh, refreshing }: { view: ViewId; stocks: Stock[]; onSelect: (stock: Stock) => void; onRefresh: () => Promise<void>; refreshing: boolean }) {
   const copy = copyFor(view);
   const [query, setQuery] = useState('');
-  const [cap, setCap] = useState('all');
-  const screener = useMoneyMindScreener(view, { query, cap }, stocks);
-  const rows = screener.rows;
+  const screener = useMoneyMindScreener(view, { query }, stocks);
+  const stockFilters = useStockFilters(screener.rows, query);
+  const rows = stockFilters.filteredRows;
   const activeCount = rows.length;
   const refresh = async () => { screener.refresh(); await onRefresh(); };
 
   return <>
-    <SectionHeader title={copy.title} icon={copy.icon} description={copy.description} action={<button type="button" className="mm-secondary-button" onClick={() => { void refresh(); }} disabled={refreshing || screener.status === 'loading'}>↻ {refreshing || screener.status === 'loading' ? 'Refreshing…' : 'Refresh'}</button>} />
+    <SectionHeader title={copy.title} icon={copy.icon} description={copy.description} action={<div className="mm-section-actions"><StockFilterMenu sourceRows={screener.rows} query={query} onQueryChange={setQuery} filters={stockFilters.filters} onFiltersChange={stockFilters.setFilters} activeCount={stockFilters.activeCount} open={stockFilters.open} onToggle={() => stockFilters.setOpen(value => !value)} onReset={() => { setQuery(''); stockFilters.reset(); }} /><button type="button" className="mm-secondary-button" onClick={() => { void refresh(); }} disabled={refreshing || screener.status === 'loading'}>↻ {refreshing || screener.status === 'loading' ? 'Refreshing…' : 'Refresh'}</button></div>} />
     <ScreenerStatus status={screener.status} error={screener.error} lastUpdated={screener.lastUpdated} dataSource={screener.dataSource} onRetry={() => screener.refresh()} />
-    <div className="mm-filter-bar"><label>Search<input value={query} onChange={event => setQuery(event.target.value)} placeholder="Symbol or company name" /></label><label>Market Cap<select value={cap} onChange={event => setCap(event.target.value)}><option value="all">All Caps</option><option value="large">Large Cap</option><option value="mid">Mid Cap</option><option value="small">Small Cap</option><option value="micro">Micro Cap</option></select></label><span className="mm-filter-count">{activeCount} stocks found · {copy.title} API rules</span></div>
+    <div className="mm-filter-summary"><span>{activeCount} stocks shown · {screener.rows.length} API rows · {copy.title} rules</span>{stockFilters.activeCount > 0 && <button type="button" className="mm-secondary-button" onClick={() => { setQuery(''); stockFilters.reset(); }}>Clear filters</button>}</div>
     <div className="mm-stat-row"><StatCard label="Stocks Found" value={activeCount} subtitle="Sorted by score" tone="accent" /><StatCard label="Avg Score" value={`${rows.length ? Math.round(rows.reduce((sum, stock) => sum + stock.score, 0) / rows.length) : 0}/100`} subtitle="Signal strength" tone="blue" /><StatCard label="Bullish" value={rows.filter(row => row.signal.includes('BULL')).length} subtitle="Active signals" tone="green" /><StatCard label="Risk" value="Review" subtitle="Validate independently" tone="amber" /></div>
     <div className="mm-inline-disclaimer">⚠️ Signals are technical readings for research only. They are not recommendations to buy, sell or hold securities.</div>
     <StockTable rows={rows} onSelect={onSelect} />
@@ -1112,9 +1265,12 @@ function PortfolioView() {
 
 function WatchlistView({ stocks, watchlist, onChange, onSelect }: { stocks: Stock[]; watchlist: string[]; onChange: (symbols: string[]) => void; onSelect: (stock: Stock) => void }) {
   const [symbol, setSymbol] = useState('');
-  const rows = watchlist.map(item => stocks.find(stock => stock.symbol === item)).filter((stock): stock is Stock => Boolean(stock));
+  const [query, setQuery] = useState('');
+  const watchlistRows = watchlist.map(item => stocks.find(stock => stock.symbol === item)).filter((stock): stock is Stock => Boolean(stock));
+  const stockFilters = useStockFilters(watchlistRows, query);
+  const rows = stockFilters.filteredRows;
   const add = () => { const value = symbol.trim().toUpperCase(); if (value && stocks.some(stock => stock.symbol === value) && !watchlist.includes(value)) onChange([...watchlist, value]); setSymbol(''); };
-  return <><SectionHeader title="My Watchlist" icon="⭐" description="Live analysis · 52W range · Promoter holding · Intrinsic value · screener signals" action={<div className="mm-add-inline"><input value={symbol} onChange={event => setSymbol(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') add(); }} placeholder="Add symbol…" /><button type="button" className="mm-primary-button" onClick={add}>+ Add</button></div>} /><div className="mm-inline-feedback">{rows.length ? `${rows.length} symbols in your local watchlist.` : 'No stocks in your watchlist yet. Add symbols above to get started.'}</div><div className="mm-watchlist-grid">{rows.map(stock => <div className="mm-watch-card" key={stock.symbol}><div className="mm-watch-header"><button type="button" onClick={() => onSelect(stock)}>{stock.symbol}</button><span className={toneFor(stock.change)}>{formatPercent(stock.change)}</span><button type="button" className="mm-remove" onClick={() => onChange(watchlist.filter(item => item !== stock.symbol))}>✕</button></div><div className="mm-watch-name">{stock.name}</div><div className="mm-watch-metrics"><div><span>PRICE</span><strong>₹{formatNumber(stock.price)}</strong></div><div><span>SCORE</span><strong>{stock.score}</strong></div><div><span>RSI</span><strong>{formatNumber(stock.rsi, 1)}</strong></div><div><span>52W POS</span><strong>{formatNumber(((stock.price - stock.low52) / (stock.high52 - stock.low52)) * 100, 0)}%</strong></div></div><div className="mm-tag-list">{stock.strategies.map(strategy => <span key={strategy}>{strategy}</span>)}</div></div>)}</div></>;
+  return <><SectionHeader title="My Watchlist" icon="⭐" description="Live analysis · 52W range · Promoter holding · Intrinsic value · screener signals" action={<div className="mm-section-actions"><StockFilterMenu sourceRows={watchlistRows} query={query} onQueryChange={setQuery} filters={stockFilters.filters} onFiltersChange={stockFilters.setFilters} activeCount={stockFilters.activeCount} open={stockFilters.open} onToggle={() => stockFilters.setOpen(value => !value)} onReset={() => { setQuery(''); stockFilters.reset(); }} /><div className="mm-add-inline"><input value={symbol} onChange={event => setSymbol(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') add(); }} placeholder="Add symbol…" /><button type="button" className="mm-primary-button" onClick={add}>+ Add</button></div></div>} /><div className="mm-inline-feedback">{rows.length ? `${rows.length} symbols shown · ${watchlistRows.length} in your local watchlist.` : 'No stocks match your watchlist filters. Add symbols above or clear the filters.'}</div><div className="mm-watchlist-grid">{rows.map(stock => <div className="mm-watch-card" key={stock.symbol}><div className="mm-watch-header"><button type="button" onClick={() => onSelect(stock)}>{stock.symbol}</button><span className={toneFor(stock.change)}>{formatPercent(stock.change)}</span><button type="button" className="mm-remove" onClick={() => onChange(watchlist.filter(item => item !== stock.symbol))}>✕</button></div><div className="mm-watch-name">{stock.name}</div><div className="mm-watch-metrics"><div><span>PRICE</span><strong>₹{formatNumber(stock.price)}</strong></div><div><span>SCORE</span><strong>{stock.score}</strong></div><div><span>RSI</span><strong>{formatNumber(stock.rsi, 1)}</strong></div><div><span>52W POS</span><strong>{formatNumber(((stock.price - stock.low52) / (stock.high52 - stock.low52)) * 100, 0)}%</strong></div></div><div className="mm-tag-list">{stock.strategies.map(strategy => <span key={strategy}>{strategy}</span>)}</div></div>)}</div></>;
 }
 
 function MarketAnalysis({ market: _market }: { market: MarketSnapshot | null }) {
@@ -1122,10 +1278,12 @@ function MarketAnalysis({ market: _market }: { market: MarketSnapshot | null }) 
 }
 
 function MostTraded({ stocks, onSelect, onRefresh, refreshing }: { stocks: Stock[]; onSelect: (stock: Stock) => void; onRefresh: () => Promise<void>; refreshing: boolean }) {
-  const screener = useMoneyMindScreener('most_traded', {}, stocks);
-  const rows = screener.rows;
+  const [query, setQuery] = useState('');
+  const screener = useMoneyMindScreener('most_traded', { query }, stocks);
+  const stockFilters = useStockFilters(screener.rows, query);
+  const rows = stockFilters.filteredRows;
   const refresh = async () => { screener.refresh(); await onRefresh(); };
-  return <><SectionHeader title="Most Traded Stocks" icon="🔥" description="By turnover today · NSE equity · API-backed local snapshot" action={<button type="button" className="mm-secondary-button" onClick={() => { void refresh(); }} disabled={refreshing || screener.status === 'loading'}>↻ {refreshing || screener.status === 'loading' ? 'Refreshing…' : 'Refresh'}</button>} /><ScreenerStatus status={screener.status} error={screener.error} lastUpdated={screener.lastUpdated} dataSource={screener.dataSource} onRetry={() => screener.refresh()} /><div className="mm-stat-row"><StatCard label="Top Volume" value={rows[0]?.symbol ?? '—'} subtitle={rows[0] ? `${formatNumber(rows[0].volume, 1)}x average` : 'No data'} tone="amber" /><StatCard label="Gainers" value={rows.filter(row => row.change > 0).length} subtitle="Loaded snapshot" tone="green" /><StatCard label="Losers" value={rows.filter(row => row.change < 0).length} subtitle="Loaded snapshot" tone="red" /><StatCard label="Total Turnover" value="—" subtitle="Source does not publish turnover" tone="blue" /></div><StockTable rows={rows} onSelect={onSelect} /></>;
+  return <><SectionHeader title="Most Traded Stocks" icon="🔥" description="By turnover today · NSE equity · API-backed local snapshot" action={<div className="mm-section-actions"><StockFilterMenu sourceRows={screener.rows} query={query} onQueryChange={setQuery} filters={stockFilters.filters} onFiltersChange={stockFilters.setFilters} activeCount={stockFilters.activeCount} open={stockFilters.open} onToggle={() => stockFilters.setOpen(value => !value)} onReset={() => { setQuery(''); stockFilters.reset(); }} /><button type="button" className="mm-secondary-button" onClick={() => { void refresh(); }} disabled={refreshing || screener.status === 'loading'}>↻ {refreshing || screener.status === 'loading' ? 'Refreshing…' : 'Refresh'}</button></div>} /><ScreenerStatus status={screener.status} error={screener.error} lastUpdated={screener.lastUpdated} dataSource={screener.dataSource} onRetry={() => screener.refresh()} /><div className="mm-filter-summary"><span>{rows.length} stocks shown · {screener.rows.length} API rows</span>{stockFilters.activeCount > 0 && <button type="button" className="mm-secondary-button" onClick={() => { setQuery(''); stockFilters.reset(); }}>Clear filters</button>}</div><div className="mm-stat-row"><StatCard label="Top Volume" value={rows[0]?.symbol ?? '—'} subtitle={rows[0] ? `${formatNumber(rows[0].volume, 1)}x average` : 'No data'} tone="amber" /><StatCard label="Gainers" value={rows.filter(row => row.change > 0).length} subtitle="Loaded snapshot" tone="green" /><StatCard label="Losers" value={rows.filter(row => row.change < 0).length} subtitle="Loaded snapshot" tone="red" /><StatCard label="Total Turnover" value="—" subtitle="Source does not publish turnover" tone="blue" /></div><StockTable rows={rows} onSelect={onSelect} /></>;
 }
 
 function DynamicMarketAnalysis({ market }: { market: MarketSnapshot | null }) {
@@ -1140,10 +1298,12 @@ function ProfileView({ username, onStateChange }: { username: string; onStateCha
 
 function UtilityView({ view, stocks, onSelect, onRefresh, refreshing }: { view: ViewId; stocks: Stock[]; onSelect: (stock: Stock) => void; onRefresh: () => Promise<void>; refreshing: boolean }) {
   const copy = copyFor(view);
-  const screener = useMoneyMindScreener(view, {}, stocks);
+  const [query, setQuery] = useState('');
+  const screener = useMoneyMindScreener(view, { query }, stocks);
+  const stockFilters = useStockFilters(screener.rows, query);
   const cards = view === 'famous_strategies' ? ['Trend Following', 'Value Investing', 'Growth at a Reasonable Price', 'Quality Compounders'] : view === 'budget_allocation' ? ['Conservative', 'Balanced', 'Growth', 'Aggressive'] : view === 'short_term_trading' ? ['Volume Breakout', 'Squeeze Breakout', 'Pullback', 'Momentum'] : ['Technical Confluence', 'Fundamental Strength', 'Valuation Context', 'Risk Review'];
   const refresh = async () => { screener.refresh(); await onRefresh(); };
-  return <><SectionHeader title={copy.title} icon={copy.icon} description={copy.description} action={<button type="button" className="mm-secondary-button" onClick={() => { void refresh(); }} disabled={refreshing || screener.status === 'loading'}>↻ {refreshing || screener.status === 'loading' ? 'Refreshing…' : 'Refresh'}</button>} /><ScreenerStatus status={screener.status} error={screener.error} lastUpdated={screener.lastUpdated} dataSource={screener.dataSource} onRetry={() => screener.refresh()} /><div className="mm-card-grid">{cards.map((card, index) => <div className="mm-card" key={card}><div className="mm-card-kicker">{String(index + 1).padStart(2, '0')} · RESEARCH MODULE</div><h2>{card}</h2><p>Module context is paired with the current API-backed research universe.</p><button type="button" className="mm-secondary-button" onClick={() => { document.getElementById('utility-results')?.scrollIntoView({ behavior: 'smooth' }); }}>Explore →</button></div>)}</div><div className="mm-inline-disclaimer">⚠️ This screen is a clean-room recreation of the observable interface. It intentionally does not proxy private account data or execute trades.</div><div id="utility-results"><div className="mm-section-heading-line"><div><h2>Current API results</h2><p>{screener.rows.length} instruments returned for this module</p></div></div><StockTable rows={screener.rows.slice(0, 12)} onSelect={onSelect} /></div></>;
+  return <><SectionHeader title={copy.title} icon={copy.icon} description={copy.description} action={<div className="mm-section-actions"><StockFilterMenu sourceRows={screener.rows} query={query} onQueryChange={setQuery} filters={stockFilters.filters} onFiltersChange={stockFilters.setFilters} activeCount={stockFilters.activeCount} open={stockFilters.open} onToggle={() => stockFilters.setOpen(value => !value)} onReset={() => { setQuery(''); stockFilters.reset(); }} /><button type="button" className="mm-secondary-button" onClick={() => { void refresh(); }} disabled={refreshing || screener.status === 'loading'}>↻ {refreshing || screener.status === 'loading' ? 'Refreshing…' : 'Refresh'}</button></div>} /><ScreenerStatus status={screener.status} error={screener.error} lastUpdated={screener.lastUpdated} dataSource={screener.dataSource} onRetry={() => screener.refresh()} /><div className="mm-card-grid">{cards.map((card, index) => <div className="mm-card" key={card}><div className="mm-card-kicker">{String(index + 1).padStart(2, '0')} · RESEARCH MODULE</div><h2>{card}</h2><p>Module context is paired with the current API-backed research universe.</p><button type="button" className="mm-secondary-button" onClick={() => { document.getElementById('utility-results')?.scrollIntoView({ behavior: 'smooth' }); }}>Explore →</button></div>)}</div><div className="mm-inline-disclaimer">⚠️ This screen is a clean-room recreation of the observable interface. It intentionally does not proxy private account data or execute trades.</div><div id="utility-results"><div className="mm-section-heading-line"><div><h2>Current API results</h2><p>{stockFilters.filteredRows.length} shown · {screener.rows.length} instruments returned for this module</p></div></div><StockTable rows={stockFilters.filteredRows.slice(0, 12)} onSelect={onSelect} /></div></>;
 }
 
 function DisclaimerModal({ onClose }: { onClose: () => void }) {
