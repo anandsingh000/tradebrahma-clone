@@ -79,6 +79,10 @@ class MoneyMindApiTests(unittest.TestCase):
                 "freeCashFlowCr": 200,
                 "high52": 3600,
                 "low52": 2800,
+                "allTimeHigh": 4400,
+                "allTimeLow": 120,
+                "percentBelowAllTimeHigh": 20.5,
+                "percentAboveAllTimeLow": 2816.7,
                 "fundamentals": {"status": "VERIFIED", "metrics": {"revenue": 1000}, "unit": "INR crore"},
             },
             {
@@ -122,6 +126,27 @@ class MoneyMindApiTests(unittest.TestCase):
         self.assertTrue(payload["rows"])
         self.assertEqual(payload["rows"][0]["fundamentals"]["status"], "VERIFIED")
         self.assertEqual(payload["rows"][0]["marketCapCr"], 120000)
+        self.assertEqual(payload["rows"][0]["allTimeHigh"], 4400)
+        self.assertEqual(payload["rows"][0]["allTimeLow"], 120)
+        self.assertEqual(payload["rows"][0]["percentBelowAllTimeHigh"], 20.5)
+        self.assertEqual(payload["rows"][0]["percentAboveAllTimeLow"], 2816.7)
+
+    def test_research_row_calculates_all_time_distance_percentages(self):
+        from backend.research_engine import _row
+
+        row = _row({
+            "ticker": "NSE:TEST",
+            "description": "Test Limited",
+            "close": 75,
+            "price_52_week_high": 100,
+            "price_52_week_low": 50,
+            "all_time_high": 120,
+            "all_time_low": 10,
+        })
+        self.assertEqual(row["allTimeHigh"], 120)
+        self.assertEqual(row["allTimeLow"], 10)
+        self.assertEqual(row["percentBelowAllTimeHigh"], 37.5)
+        self.assertEqual(row["percentAboveAllTimeLow"], 650.0)
 
     def test_research_stock_detail_includes_detailed_analyzer_sections(self):
         stock = {
@@ -342,13 +367,30 @@ class MoneyMindApiTests(unittest.TestCase):
             {"symbol": "AAA", "name": "Alpha", "exchange": "NSE", "exchanges": ["NSE"], "isin": "INE1", "instrumentKey": "NSE_EQ|INE1", "instrumentType": "EQ"},
             {"symbol": "BBB", "name": "Beta", "exchange": "BSE", "exchanges": ["BSE"], "isin": "INE2", "instrumentKey": "BSE_EQ|INE2", "instrumentType": "B"},
         ]
-        with patch("backend.main.load_universe", return_value=rows):
+        with patch("backend.main.load_universe", return_value=rows), patch("backend.main.load_research_universe", return_value=[]):
             response = self.client.get("/api/moneymind/universe?page=2&page_size=1", headers=self.headers)
         self.assertEqual(response.status_code, 200)
         payload = response.json()
         self.assertEqual(payload["total"], 2)
         self.assertEqual(payload["page"], 2)
         self.assertEqual(payload["rows"][0]["symbol"], "BBB")
+
+    def test_universe_rows_receive_matching_research_range_fields(self):
+        rows = [
+            {"symbol": "AAA", "name": "Alpha", "exchange": "NSE", "exchanges": ["NSE"], "isin": "INE1", "instrumentKey": "NSE_EQ|INE1", "instrumentType": "EQ"},
+        ]
+        research = [
+            {"symbol": "AAA", "price": 90, "high52": 110, "low52": 60, "allTimeHigh": 150, "allTimeLow": 20},
+        ]
+        with patch("backend.main.load_universe", return_value=rows), patch("backend.main.load_research_universe", return_value=research):
+            response = self.client.get("/api/moneymind/universe?page_size=1", headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        item = response.json()["rows"][0]
+        self.assertEqual(item["researchPrice"], 90)
+        self.assertEqual(item["high52"], 110)
+        self.assertEqual(item["low52"], 60)
+        self.assertEqual(item["allTimeHigh"], 150)
+        self.assertEqual(item["allTimeLow"], 20)
 
     def test_all_instruments_endpoint_filters_without_merging_contracts(self):
         rows = [
@@ -378,7 +420,7 @@ class MoneyMindApiTests(unittest.TestCase):
                 "segment": "BSE_EQ",
             },
         ]
-        with patch("backend.main.load_all_instruments", return_value=rows):
+        with patch("backend.main.load_all_instruments", return_value=rows), patch("backend.main.load_research_universe", return_value=[]):
             response = self.client.get("/api/moneymind/instruments?category=derivative&page_size=1", headers=self.headers)
         self.assertEqual(response.status_code, 200)
         payload = response.json()
@@ -386,7 +428,7 @@ class MoneyMindApiTests(unittest.TestCase):
         self.assertEqual(payload["total"], 1)
         self.assertEqual(payload["rows"][0]["instrumentKey"], "NSE_FO|1")
         self.assertEqual(payload["rows"][0]["lotSize"], 75)
-        with patch("backend.main.load_all_instruments", return_value=rows):
+        with patch("backend.main.load_all_instruments", return_value=rows), patch("backend.main.load_research_universe", return_value=[]):
             unfiltered = self.client.get("/api/moneymind/instruments?page_size=2", headers=self.headers)
         self.assertEqual(unfiltered.status_code, 200)
         self.assertEqual(unfiltered.json()["total"], 2)

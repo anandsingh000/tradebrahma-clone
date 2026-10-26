@@ -317,6 +317,48 @@ async def enrich_instrument_rows(rows: list[dict]) -> tuple[list[dict], dict, st
         return result, upstox_analytics.public_state(), str(exc)
 
 
+async def attach_research_levels(rows: list[dict]) -> list[dict]:
+    """Add verified research range fields to visible instrument-master rows.
+
+    The instrument master covers many contracts that have no stock research row.
+    Matching symbols receive the public scanner's price/range context; unmatched
+    contracts keep those fields unavailable rather than inheriting a guess.
+    """
+
+    symbols = {str(row.get("symbol") or "").strip().upper() for row in rows if row.get("symbol")}
+    if not symbols:
+        return rows
+    try:
+        research_rows = await load_research_universe()
+    except Exception:
+        return rows
+    by_symbol = {
+        str(row.get("symbol") or "").strip().upper(): row
+        for row in research_rows
+        if str(row.get("symbol") or "").strip().upper() in symbols
+    }
+    if not by_symbol:
+        return rows
+    result: list[dict] = []
+    for source in rows:
+        row = dict(source)
+        research = by_symbol.get(str(row.get("symbol") or "").strip().upper())
+        if research:
+            row["researchPrice"] = research.get("price")
+            for key in (
+                "high52",
+                "low52",
+                "allTimeHigh",
+                "allTimeLow",
+                "percentBelowAllTimeHigh",
+                "percentAboveAllTimeLow",
+            ):
+                if row.get(key) is None:
+                    row[key] = research.get(key)
+        result.append(row)
+    return result
+
+
 def mark_moneymind_source(payload: dict, state: dict, error: str | None = None, *, has_live_data: bool = False) -> dict:
     """Add a truthful source marker to a MoneyMind response."""
 
@@ -608,6 +650,7 @@ async def api_moneymind_universe(
     start = (page - 1) * page_size
     rows = filtered[start : start + page_size]
     rows, _, state, error = await enrich_moneymind(rows)
+    rows = await attach_research_levels(rows)
     payload = {
         "query": q,
         "exchange": exchange.upper(),
@@ -648,6 +691,7 @@ async def api_moneymind_instruments(
     start = (page - 1) * page_size
     visible = filtered[start : start + page_size]
     rows, state, error = await enrich_instrument_rows(visible)
+    rows = await attach_research_levels(rows)
     payload = {
         "query": q,
         "exchange": exchange.upper(),

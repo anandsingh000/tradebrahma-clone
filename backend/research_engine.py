@@ -47,6 +47,8 @@ SCANNER_COLUMNS = [
     "EMA20",
     "price_52_week_high",
     "price_52_week_low",
+    "all_time_high",
+    "all_time_low",
     "market_cap_basic",
     "sector",
     "industry",
@@ -122,6 +124,18 @@ def _market_cap_tier(market_cap_cr: float | None) -> str:
     return "Micro"
 
 
+def _percent_below_high(price: float | None, high: float | None) -> float | None:
+    if price is None or high is None or high <= 0:
+        return None
+    return round((high - price) / high * 100, 1)
+
+
+def _percent_above_low(price: float | None, low: float | None) -> float | None:
+    if price is None or low is None or low <= 0:
+        return None
+    return round((price - low) / low * 100, 1)
+
+
 def _row(raw: dict) -> dict[str, Any]:
     values = {key: _clean(value) for key, value in raw.items()}
     ticker = str(values.get("ticker") or "")
@@ -134,6 +148,8 @@ def _row(raw: dict) -> dict[str, Any]:
     price = _number(values.get("close"))
     high_52w = _number(values.get("price_52_week_high"))
     low_52w = _number(values.get("price_52_week_low"))
+    all_time_high = _number(values.get("all_time_high"))
+    all_time_low = _number(values.get("all_time_low"))
     revenue = _number(values.get("total_revenue"), 0)
     net_income = _number(values.get("net_income"), 0)
 
@@ -181,6 +197,10 @@ def _row(raw: dict) -> dict[str, Any]:
         "high52": high_52w,
         "low52": low_52w,
         "position52w": position_52w,
+        "allTimeHigh": all_time_high,
+        "allTimeLow": all_time_low,
+        "percentBelowAllTimeHigh": _percent_below_high(price, all_time_high),
+        "percentAboveAllTimeLow": _percent_above_low(price, all_time_low),
         "pe": _number(values.get("price_earnings_ttm")),
         "pb": _number(values.get("price_book_fq")),
         "ps": _number(values.get("price_sales_ratio")),
@@ -253,6 +273,10 @@ def to_moneymind_stock(row: dict[str, Any]) -> dict[str, Any]:
         "target": None,
         "high52": row.get("high52"),
         "low52": row.get("low52"),
+        "allTimeHigh": row.get("allTimeHigh"),
+        "allTimeLow": row.get("allTimeLow"),
+        "percentBelowAllTimeHigh": row.get("percentBelowAllTimeHigh"),
+        "percentAboveAllTimeLow": row.get("percentAboveAllTimeLow"),
         "isLive": False,
         "technicalScore": row.get("technicalScore"),
         "fundamentalScore": row.get("fundamentalScore"),

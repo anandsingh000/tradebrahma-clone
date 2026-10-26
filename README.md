@@ -170,8 +170,9 @@ than formatted as crores by assumption.
 MoneyMind screeners and the Stock Analyzer now use the broad research feed at
 `/api/moneymind/research/screener` and `/api/moneymind/research/stocks/{symbol}`.
 The feed combines the public TradingView scanner for NSE and BSE listings,
-including technical rating, RSI, MACD, ADX, moving averages, volume, valuation,
-margins, growth, leverage and normalized revenue/net-income values. The current
+including technical rating, RSI, MACD, ADX, moving averages, volume, 52-week
+high/low, all-time high/low and derived distance percentages, valuation, margins,
+growth, leverage and normalized revenue/net-income values. The current
 public scan is dynamic; in local verification on October 24, 2026 it returned
 5,465 deduplicated research rows rather than the eight-row local preview.
 

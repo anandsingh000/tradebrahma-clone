@@ -190,7 +190,7 @@
 .mm-stat-value { margin-top: 10px; color: currentColor; font-family: "IBM Plex Mono", Consolas, monospace; font-size: 24px; font-weight: 700; line-height: 1; }
 .mm-stat-subtitle { margin-top: 6px; color: var(--mm-muted); font-size: 10px; }
 .mm-table-wrap { overflow-x: auto; background: var(--mm-card); border: 1px solid var(--mm-border); border-radius: 10px; }
-.mm-stock-table { width: 100%; min-width: 1280px; border-collapse: collapse; }
+.mm-stock-table { width: 100%; min-width: 1540px; border-collapse: collapse; }
 .mm-instrument-table { min-width: 1760px; }
 .mm-stock-table th { padding: 9px 10px; color: var(--mm-muted); border-bottom: 1px solid var(--mm-border); font-family: "IBM Plex Mono", Consolas, monospace; font-size: 9px; letter-spacing: .1em; text-align: left; text-transform: uppercase; white-space: nowrap; }
 .mm-stock-table th button { padding: 0; color: inherit; background: transparent; border: 0; font-family: inherit; font-size: inherit; letter-spacing: inherit; text-transform: inherit; }
@@ -198,6 +198,10 @@
 .mm-stock-table td { padding: 10px; border-bottom: 1px solid rgba(42, 37, 48, .7); font-family: "IBM Plex Mono", Consolas, monospace; font-size: 10px; white-space: nowrap; }
 .mm-stock-table tbody tr { transition: background .15s ease; }
 .mm-stock-table tbody tr:hover { background: rgba(245, 166, 35, .045); }
+.mm-range-cell { display: grid; gap: 5px; min-width: 148px; }
+.mm-range-cell div { display: grid; gap: 2px; }
+.mm-range-cell span { color: var(--mm-text); font-size: 9px; }
+.mm-range-cell small { color: var(--mm-muted); font-size: 9px; }
 .mm-rank { display: inline-grid; width: 24px; height: 24px; place-items: center; color: var(--mm-amber); border: 1px solid rgba(245, 166, 35, .35); border-radius: 50%; }
 .mm-symbol-button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: auto; padding: 0; color: var(--mm-text); background: transparent; border: 0; font-family: "IBM Plex Mono", Consolas, monospace; font-size: 11px; font-weight: 700; }
 .mm-symbol-button:hover { color: var(--mm-amber); }
