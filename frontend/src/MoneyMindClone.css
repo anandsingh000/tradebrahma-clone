@@ -214,6 +214,11 @@
 .mm-signal { display: inline-block; padding: 3px 7px; border: 1px solid rgba(245, 166, 35, .3); border-radius: 7px; color: var(--mm-amber); background: rgba(245, 166, 35, .1); font-size: 9px; font-weight: 700; }
 .mm-signal.bullish, .mm-signal.strong-bullish { color: var(--mm-green); background: rgba(54, 214, 138, .1); border-color: rgba(54, 214, 138, .28); }
 .mm-signal.bearish { color: var(--mm-red); background: rgba(255, 92, 92, .1); border-color: rgba(255, 92, 92, .3); }
+.mm-valuation { display: inline-block; padding: 3px 7px; border: 1px solid var(--mm-border); border-radius: 7px; font-size: 9px; font-weight: 700; }
+.mm-valuation.undervalued { color: var(--mm-green); background: rgba(54, 214, 138, .1); border-color: rgba(54, 214, 138, .3); }
+.mm-valuation.neutral { color: var(--mm-amber); background: rgba(245, 166, 35, .1); border-color: rgba(245, 166, 35, .3); }
+.mm-valuation.overvalued { color: var(--mm-red); background: rgba(255, 92, 92, .1); border-color: rgba(255, 92, 92, .3); }
+.mm-valuation.unavailable { color: var(--mm-muted); background: rgba(255, 255, 255, .03); }
 .mm-trend { color: var(--mm-green); }
 .mm-tag-list { display: flex; gap: 4px; flex-wrap: wrap; }
 .mm-tag-list span { padding: 2px 6px; color: var(--mm-blue); background: rgba(91, 164, 245, .12); border: 1px solid rgba(91, 164, 245, .2); border-radius: 8px; font-size: 8px; }

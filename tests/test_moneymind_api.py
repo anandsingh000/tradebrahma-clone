@@ -77,6 +77,7 @@ class MoneyMindApiTests(unittest.TestCase):
                 "revenueCr": 1000,
                 "netIncomeCr": 250,
                 "freeCashFlowCr": 200,
+                "valuationStatus": "NEUTRAL",
                 "high52": 3600,
                 "low52": 2800,
                 "allTimeHigh": 4400,
@@ -130,6 +131,7 @@ class MoneyMindApiTests(unittest.TestCase):
         self.assertEqual(payload["rows"][0]["allTimeLow"], 120)
         self.assertEqual(payload["rows"][0]["percentBelowAllTimeHigh"], 20.5)
         self.assertEqual(payload["rows"][0]["percentAboveAllTimeLow"], 2816.7)
+        self.assertEqual(payload["rows"][0]["valuationStatus"], "NEUTRAL")
 
     def test_research_row_calculates_all_time_distance_percentages(self):
         from backend.research_engine import _row
@@ -147,6 +149,20 @@ class MoneyMindApiTests(unittest.TestCase):
         self.assertEqual(row["allTimeLow"], 10)
         self.assertEqual(row["percentBelowAllTimeHigh"], 37.5)
         self.assertEqual(row["percentAboveAllTimeLow"], 650.0)
+
+    def test_research_row_classifies_valuation_from_pe_and_pb(self):
+        from backend.research_engine import _row
+
+        undervalued = _row({"ticker": "NSE:VALUE", "close": 10, "price_earnings_ttm": 12})
+        neutral = _row({"ticker": "NSE:FAIR", "close": 10, "price_earnings_ttm": 25})
+        overvalued = _row({"ticker": "NSE:HOT", "close": 10, "price_earnings_ttm": 45})
+        pb_fallback = _row({"ticker": "NSE:BOOK", "close": 10, "price_book_fq": 1.2})
+        unavailable = _row({"ticker": "NSE:NONE", "close": 10})
+        self.assertEqual(undervalued["valuationStatus"], "UNDERVALUED")
+        self.assertEqual(neutral["valuationStatus"], "NEUTRAL")
+        self.assertEqual(overvalued["valuationStatus"], "OVERVALUED")
+        self.assertEqual(pb_fallback["valuationStatus"], "UNDERVALUED")
+        self.assertEqual(unavailable["valuationStatus"], "UNAVAILABLE")
 
     def test_research_stock_detail_includes_detailed_analyzer_sections(self):
         stock = {

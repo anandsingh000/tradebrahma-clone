@@ -352,6 +352,7 @@ async def attach_research_levels(rows: list[dict]) -> list[dict]:
                 "allTimeLow",
                 "percentBelowAllTimeHigh",
                 "percentAboveAllTimeLow",
+                "valuationStatus",
             ):
                 if row.get(key) is None:
                     row[key] = research.get(key)

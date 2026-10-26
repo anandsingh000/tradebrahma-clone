@@ -136,6 +136,17 @@ def _percent_above_low(price: float | None, low: float | None) -> float | None:
     return round((price - low) / low * 100, 1)
 
 
+def _valuation_status(pe: float | None, pb: float | None) -> str:
+    """Classify valuation from transparent public valuation multiples."""
+
+    multiple = pe if pe is not None and pe > 0 else pb if pb is not None and pb > 0 else None
+    if multiple is None:
+        return "UNAVAILABLE"
+    if pe is not None and pe > 0:
+        return "UNDERVALUED" if multiple <= 15 else "NEUTRAL" if multiple <= 30 else "OVERVALUED"
+    return "UNDERVALUED" if multiple <= 1.5 else "NEUTRAL" if multiple <= 3 else "OVERVALUED"
+
+
 def _row(raw: dict) -> dict[str, Any]:
     values = {key: _clean(value) for key, value in raw.items()}
     ticker = str(values.get("ticker") or "")
@@ -150,6 +161,8 @@ def _row(raw: dict) -> dict[str, Any]:
     low_52w = _number(values.get("price_52_week_low"))
     all_time_high = _number(values.get("all_time_high"))
     all_time_low = _number(values.get("all_time_low"))
+    pe = _number(values.get("price_earnings_ttm"))
+    pb = _number(values.get("price_book_fq"))
     revenue = _number(values.get("total_revenue"), 0)
     net_income = _number(values.get("net_income"), 0)
 
@@ -201,8 +214,9 @@ def _row(raw: dict) -> dict[str, Any]:
         "allTimeLow": all_time_low,
         "percentBelowAllTimeHigh": _percent_below_high(price, all_time_high),
         "percentAboveAllTimeLow": _percent_above_low(price, all_time_low),
-        "pe": _number(values.get("price_earnings_ttm")),
-        "pb": _number(values.get("price_book_fq")),
+        "pe": pe,
+        "pb": pb,
+        "valuationStatus": _valuation_status(pe, pb),
         "ps": _number(values.get("price_sales_ratio")),
         "eps": _number(values.get("earnings_per_share_basic_ttm")),
         "roe": _number(values.get("return_on_equity")),
@@ -277,6 +291,7 @@ def to_moneymind_stock(row: dict[str, Any]) -> dict[str, Any]:
         "allTimeLow": row.get("allTimeLow"),
         "percentBelowAllTimeHigh": row.get("percentBelowAllTimeHigh"),
         "percentAboveAllTimeLow": row.get("percentAboveAllTimeLow"),
+        "valuationStatus": row.get("valuationStatus") or _valuation_status(row.get("pe"), row.get("pb")),
         "isLive": False,
         "technicalScore": row.get("technicalScore"),
         "fundamentalScore": row.get("fundamentalScore"),

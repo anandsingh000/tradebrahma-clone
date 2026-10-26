@@ -151,6 +151,17 @@ def _sector_matches(stock: dict[str, Any], sector: str) -> bool:
     return stock["sector"] == mapping.get(sector, sector)
 
 
+def _valuation_status(stock: dict[str, Any]) -> str:
+    pe = stock.get("pe")
+    pb = stock.get("pb")
+    multiple = pe if isinstance(pe, (int, float)) and pe > 0 else pb if isinstance(pb, (int, float)) and pb > 0 else None
+    if multiple is None:
+        return "UNAVAILABLE"
+    if isinstance(pe, (int, float)) and pe > 0:
+        return "UNDERVALUED" if multiple <= 15 else "NEUTRAL" if multiple <= 30 else "OVERVALUED"
+    return "UNDERVALUED" if multiple <= 1.5 else "NEUTRAL" if multiple <= 3 else "OVERVALUED"
+
+
 def stocks(view: str = "universe", query: str = "", cap: str = "all", sector: str = "all", strategy: str = "all") -> list[dict[str, Any]]:
     if view not in VIEW_NAMES:
         raise ValueError(f"Unknown MoneyMind view: {view}")
@@ -158,6 +169,7 @@ def stocks(view: str = "universe", query: str = "", cap: str = "all", sector: st
     result = []
     for source in STOCKS:
         stock = dict(source)
+        stock["valuationStatus"] = stock.get("valuationStatus") or _valuation_status(stock)
         if view not in {"universe", "analyzer", "portfolio", "my_watchlist", "most_traded"} and not _matches_view(stock, view):
             continue
         if needle and needle not in f"{stock['symbol']} {stock['name']} {stock['industry']}".lower():
@@ -258,4 +270,7 @@ def search(query: str) -> list[dict[str, Any]]:
 
 def stock(symbol: str) -> dict[str, Any] | None:
     symbol = symbol.strip().upper()
-    return next((dict(item) for item in STOCKS if item["symbol"] == symbol), None)
+    item = next((dict(item) for item in STOCKS if item["symbol"] == symbol), None)
+    if item is not None:
+        item["valuationStatus"] = item.get("valuationStatus") or _valuation_status(item)
+    return item

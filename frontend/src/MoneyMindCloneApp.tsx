@@ -99,6 +99,7 @@ type Stock = {
   allTimeLow?: number | null;
   percentBelowAllTimeHigh?: number | null;
   percentAboveAllTimeLow?: number | null;
+  valuationStatus?: string | null;
   isLive?: boolean;
   liveVolume?: number | null;
   quoteReceivedAt?: string | null;
@@ -254,6 +255,7 @@ type UniverseRow = {
   allTimeLow?: number | null;
   percentBelowAllTimeHigh?: number | null;
   percentAboveAllTimeLow?: number | null;
+  valuationStatus?: string | null;
   liveVolume?: number | null;
   isLive?: boolean;
   quoteReceivedAt?: string | null;
@@ -529,6 +531,29 @@ function formatDistanceAboveLow(price: number | null | undefined, low: number | 
 
 function formatRupee(value: number | null | undefined, digits = 2) {
   return value === null || value === undefined || !Number.isFinite(value) ? '—' : `₹${formatNumber(value, digits)}`;
+}
+
+type ValuationStatus = 'UNDERVALUED' | 'NEUTRAL' | 'OVERVALUED' | 'UNAVAILABLE';
+
+function valuationStatusFor(row: { valuationStatus?: string | null; pe?: number | null; pb?: number | null }): ValuationStatus {
+  const explicit = String(row.valuationStatus ?? '').toUpperCase();
+  if (explicit === 'UNDERVALUED' || explicit === 'NEUTRAL' || explicit === 'OVERVALUED') return explicit;
+  const multiple = row.pe !== null && row.pe !== undefined && Number.isFinite(row.pe) && row.pe > 0
+    ? row.pe
+    : row.pb !== null && row.pb !== undefined && Number.isFinite(row.pb) && row.pb > 0 ? row.pb : null;
+  if (multiple === null) return 'UNAVAILABLE';
+  if (row.pe !== null && row.pe !== undefined && Number.isFinite(row.pe) && row.pe > 0) {
+    return multiple <= 15 ? 'UNDERVALUED' : multiple <= 30 ? 'NEUTRAL' : 'OVERVALUED';
+  }
+  return multiple <= 1.5 ? 'UNDERVALUED' : multiple <= 3 ? 'NEUTRAL' : 'OVERVALUED';
+}
+
+function prettyValuationStatus(value: string | null | undefined) {
+  return value === 'UNDERVALUED' ? 'Undervalued' : value === 'OVERVALUED' ? 'Overvalued' : value === 'NEUTRAL' ? 'Neutral' : 'Unavailable';
+}
+
+function valuationClass(value: string | null | undefined) {
+  return `mm-valuation ${String(value ?? 'UNAVAILABLE').toLowerCase()}`;
 }
 
 function formatExpiry(value: string | number | null | undefined) {
@@ -811,6 +836,7 @@ type RangeFilterState = {
 };
 
 type StockFilterState = RangeFilterState & {
+  valuationStatuses: string[];
   marketCaps: string[];
   signals: string[];
   trends: string[];
@@ -823,6 +849,7 @@ type StockFilterState = RangeFilterState & {
 };
 
 const EMPTY_STOCK_FILTERS: StockFilterState = {
+  valuationStatuses: [],
   min52wHigh: '',
   max52wHigh: '',
   min52wLow: '',
@@ -850,13 +877,14 @@ const EMPTY_RANGE_FILTERS: RangeFilterState = {
 };
 
 const STOCK_CAP_OPTIONS = ['Large', 'Mid', 'Small', 'Micro'];
+const VALUATION_OPTIONS = ['UNDERVALUED', 'NEUTRAL', 'OVERVALUED', 'UNAVAILABLE'];
 
 function uniqueFilterOptions(values: Array<string | null | undefined>) {
   return [...new Set(values.filter((value): value is string => Boolean(value)).map(value => value.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
 }
 
 function prettyFilterLabel(value: string) {
-  return value.replaceAll('_', ' ').replace(/\b\w/g, character => character.toUpperCase());
+  return value.replaceAll('_', ' ').toLowerCase().replace(/\b\w/g, character => character.toUpperCase());
 }
 
 function numericFilterValue(value: string) {
@@ -867,6 +895,10 @@ function numericFilterValue(value: string) {
 
 function rangeFilterCount(filters: RangeFilterState) {
   return Object.values(filters).filter(value => value !== '').length;
+}
+
+function matchesValuationFilter(row: { valuationStatus?: string | null; pe?: number | null; pb?: number | null }, selected: string[]) {
+  return !selected.length || selected.includes(valuationStatusFor(row));
 }
 
 function matchesRangeFilters(row: { price?: number | null; researchPrice?: number | null; high52?: number | null; low52?: number | null; allTimeHigh?: number | null; allTimeLow?: number | null }, filters: RangeFilterState) {
@@ -911,6 +943,7 @@ function useStockFilters(sourceRows: Stock[], query: string) {
     return sourceRows.filter(stock => {
       if (needle && !`${stock.symbol} ${stock.name} ${stock.industry} ${stock.sector}`.toLowerCase().includes(needle)) return false;
       if (filters.marketCaps.length && !filters.marketCaps.includes(stock.marketCap)) return false;
+      if (!matchesValuationFilter(stock, filters.valuationStatuses)) return false;
       if (filters.signals.length && !filters.signals.includes(stock.signal)) return false;
       if (filters.trends.length && !filters.trends.includes(stock.trend)) return false;
       if (filters.strategies.length && !filters.strategies.some(strategy => stock.strategies.includes(strategy))) return false;
@@ -928,7 +961,7 @@ function useStockFilters(sourceRows: Stock[], query: string) {
   }, [filters, query, sourceRows]);
 
   const activeCount = useMemo(() => {
-    return filters.marketCaps.length + filters.signals.length + filters.trends.length + filters.strategies.length + filters.changeDirections.length
+    return filters.valuationStatuses.length + filters.marketCaps.length + filters.signals.length + filters.trends.length + filters.strategies.length + filters.changeDirections.length
       + (filters.minScore !== '' ? 1 : 0) + (filters.minRoe !== '' ? 1 : 0) + (filters.maxPe !== '' ? 1 : 0)
       + rangeFilterCount(filters) + (filters.liveOnly ? 1 : 0) + (query.trim() ? 1 : 0);
   }, [filters, query]);
@@ -961,11 +994,11 @@ function StockFilterMenu({
   const signals = uniqueFilterOptions(sourceRows.map(stock => stock.signal));
   const trends = uniqueFilterOptions(sourceRows.map(stock => stock.trend));
   const strategies = uniqueFilterOptions(sourceRows.flatMap(stock => stock.strategies));
-  const toggleOption = (key: 'marketCaps' | 'signals' | 'trends' | 'strategies' | 'changeDirections', value: string, checked: boolean) => {
+  const toggleOption = (key: 'valuationStatuses' | 'marketCaps' | 'signals' | 'trends' | 'strategies' | 'changeDirections', value: string, checked: boolean) => {
     const current = filters[key];
     onFiltersChange({ ...filters, [key]: checked ? [...current, value] : current.filter(item => item !== value) });
   };
-  const options = (key: 'marketCaps' | 'signals' | 'trends' | 'strategies', values: string[]) => (
+  const options = (key: 'valuationStatuses' | 'marketCaps' | 'signals' | 'trends' | 'strategies', values: string[]) => (
     <div className="mm-filter-options">{values.length ? values.map(value => <label key={value}><input type="checkbox" checked={filters[key].includes(value)} onChange={event => toggleOption(key, value, event.target.checked)} /><span>{prettyFilterLabel(value)}</span></label>) : <span className="mm-filter-empty">No values in this tab</span>}</div>
   );
 
@@ -973,8 +1006,9 @@ function StockFilterMenu({
     <button type="button" className={`mm-secondary-button mm-filter-trigger ${activeCount ? 'active' : ''}`} onClick={onToggle} aria-expanded={open} aria-haspopup="dialog">☷ Filters{activeCount ? ` · ${activeCount}` : ''}</button>
     {open && <div className="mm-filter-panel" role="dialog" aria-label="Filter this tab">
       <div className="mm-filter-panel-heading"><div><strong>Filter this tab</strong><small>Tick or untick options. Results update automatically.</small></div><button type="button" className="mm-modal-close" onClick={onToggle} aria-label="Close filters">✕</button></div>
-      <label className="mm-filter-search">Search symbol or company<input value={query} onChange={event => onQueryChange(event.target.value)} placeholder="RELIANCE, Tata, HDFC…" /></label>
-      <div className="mm-filter-section"><span className="mm-filter-label">Market Cap</span>{options('marketCaps', STOCK_CAP_OPTIONS)}</div>
+       <label className="mm-filter-search">Search symbol or company<input value={query} onChange={event => onQueryChange(event.target.value)} placeholder="RELIANCE, Tata, HDFC…" /></label>
+       <div className="mm-filter-section"><span className="mm-filter-label">Valuation</span>{options('valuationStatuses', VALUATION_OPTIONS)}</div>
+       <div className="mm-filter-section"><span className="mm-filter-label">Market Cap</span>{options('marketCaps', STOCK_CAP_OPTIONS)}</div>
       <div className="mm-filter-section"><span className="mm-filter-label">Signal</span>{options('signals', signals)}</div>
       <div className="mm-filter-section"><span className="mm-filter-label">Trend</span>{options('trends', trends)}</div>
        <div className="mm-filter-section"><span className="mm-filter-label">Strategy tags</span>{options('strategies', strategies)}</div>
@@ -989,6 +1023,8 @@ function StockFilterMenu({
 
 function DirectoryFilterMenu({
   options,
+  valuationStatuses,
+  onValuationStatusesChange,
   rangeFilters,
   onRangeFiltersChange,
   activeCount,
@@ -997,6 +1033,8 @@ function DirectoryFilterMenu({
   onReset,
 }: {
   options: Array<{ label: string; checked: boolean; onChange: (checked: boolean) => void }>;
+  valuationStatuses?: string[];
+  onValuationStatusesChange?: (next: string[]) => void;
   rangeFilters?: RangeFilterState;
   onRangeFiltersChange?: (next: RangeFilterState) => void;
   activeCount: number;
@@ -1004,11 +1042,16 @@ function DirectoryFilterMenu({
   onToggle: () => void;
   onReset: () => void;
 }) {
+  const toggleValuation = (value: string, checked: boolean) => {
+    if (!valuationStatuses || !onValuationStatusesChange) return;
+    onValuationStatusesChange(checked ? [...valuationStatuses, value] : valuationStatuses.filter(item => item !== value));
+  };
   return <div className="mm-filter-menu">
     <button type="button" className={`mm-secondary-button mm-filter-trigger ${activeCount ? 'active' : ''}`} onClick={onToggle} aria-expanded={open} aria-haspopup="dialog">☷ Filters{activeCount ? ` · ${activeCount}` : ''}</button>
     {open && <div className="mm-filter-panel mm-directory-filter-panel" role="dialog" aria-label="Filter this tab">
        <div className="mm-filter-panel-heading"><div><strong>Filter this tab</strong><small>Tick or untick the directory options.</small></div><button type="button" className="mm-modal-close" onClick={onToggle} aria-label="Close filters">✕</button></div>
        <div className="mm-filter-section"><span className="mm-filter-label">Directory options</span><div className="mm-filter-options">{options.map(option => <label key={option.label}><input type="checkbox" checked={option.checked} onChange={event => option.onChange(event.target.checked)} /><span>{option.label}</span></label>)}</div></div>
+       {valuationStatuses && onValuationStatusesChange && <div className="mm-filter-section"><span className="mm-filter-label">Valuation</span><div className="mm-filter-options">{VALUATION_OPTIONS.map(value => <label key={value}><input type="checkbox" checked={valuationStatuses.includes(value)} onChange={event => toggleValuation(value, event.target.checked)} /><span>{prettyFilterLabel(value)}</span></label>)}</div></div>}
        {rangeFilters && onRangeFiltersChange && <div className="mm-filter-section"><span className="mm-filter-label">52-week and all-time range</span><RangeFilterInputs filters={rangeFilters} onChange={onRangeFiltersChange} /></div>}
        <div className="mm-filter-panel-actions"><button type="button" className="mm-secondary-button" onClick={onReset}>Clear all</button><span>{activeCount ? `${activeCount} active filters` : 'No filters selected'}</span></div>
     </div>}
@@ -1040,11 +1083,11 @@ function StockTable({ rows, onSelect }: { rows: Stock[]; onSelect: (stock: Stock
 
   const header = (key: keyof Stock, label: string) => <th><button type="button" onClick={() => sort(key)}>{label} {sortKey === key ? (descending ? '▼' : '▲') : '⇅'}</button></th>;
 
-  return <div className="mm-table-wrap"><table className="mm-stock-table"><thead><tr><th>#</th>{header('symbol', 'Symbol')}{header('score', 'Score')}<th>Signal</th>{header('price', 'Price')}{header('change', '1D %')}{header('marketCap', 'Mkt Cap')}{header('high52', '52W High')}{header('low52', '52W Low')}<th>ATH / ATL distance</th>{header('pe', 'P/E')}<th>ROE</th><th>RSI</th><th>ADX</th><th>Vol</th><th>Trend</th><th>Strategies</th><th>SL / T1</th><th>Target</th></tr></thead><tbody>{sorted.map((stock, index) => <tr key={stock.symbol} onClick={() => onSelect(stock)}><td><span className="mm-rank">{index + 1}</span></td><td><button type="button" className="mm-symbol-button" onClick={event => { event.stopPropagation(); onSelect(stock); }}>{stock.symbol}<small>{stock.industry}</small><em>{stock.isLive ? 'LIVE · ' : ''}{stock.marketCap}</em></button></td><td><strong className={(stock.score ?? 0) >= 90 ? 'positive' : 'accent-text'}>{stock.score ?? '—'}</strong></td><td><span className={`mm-signal ${stock.signal.toLowerCase().replace(' ', '-')}`}>{stock.signal}</span></td><td>{formatRupee(stock.price)}</td><td className={toneFor(stock.change)}>{formatPercent(stock.change)}</td><td>{stock.marketCapCr ? `₹${formatNumber(stock.marketCapCr, 0)} Cr` : '—'}</td><td>{formatRupee(stock.high52)}</td><td>{formatRupee(stock.low52)}</td><td className="mm-range-cell"><div><span>ATH {formatRupee(stock.allTimeHigh)}</span><small>{formatDistanceBelowHigh(stock.price, stock.allTimeHigh)}</small></div><div><span>ATL {formatRupee(stock.allTimeLow)}</span><small>{formatDistanceAboveLow(stock.price, stock.allTimeLow)}</small></div></td><td>{stock.pe === null ? '—' : `${formatNumber(stock.pe, 1)}x`}</td><td>{stock.roe === null ? '—' : `${formatNumber(stock.roe, 1)}%`}</td><td>{formatNumber(stock.rsi, 1)}</td><td>{formatNumber(stock.adx, 1)}</td><td>{stock.actualVolume !== null && stock.actualVolume !== undefined ? formatNumber(stock.actualVolume, 0) : `${formatNumber(stock.volume, 1)}x`}</td><td><span className="mm-trend">💪↑ {stock.trend}</span></td><td><div className="mm-tag-list">{stock.strategies.slice(0, 3).map(strategy => <span key={strategy}>{strategy}</span>)}</div></td><td><small>SL: {stock.stopLoss === null || stock.stopLoss === undefined ? '—' : `₹${formatNumber(stock.stopLoss)}`}<br />T1: {stock.target === null || stock.target === undefined ? '—' : `₹${formatNumber(stock.target)}`}</small></td><td>{stock.target === null || stock.target === undefined ? '—' : `₹${formatNumber(stock.target)}`}</td></tr>)}</tbody></table>{rows.length === 0 && <div className="mm-empty-state">No stocks match these filters.</div>}</div>;
+  return <div className="mm-table-wrap"><table className="mm-stock-table"><thead><tr><th>#</th>{header('symbol', 'Symbol')}{header('score', 'Score')}<th>Signal</th>{header('price', 'Price')}{header('change', '1D %')}{header('marketCap', 'Mkt Cap')}{header('high52', '52W High')}{header('low52', '52W Low')}<th>ATH / ATL distance</th>{header('pe', 'P/E')}<th>Valuation</th><th>ROE</th><th>RSI</th><th>ADX</th><th>Vol</th><th>Trend</th><th>Strategies</th><th>SL / T1</th><th>Target</th></tr></thead><tbody>{sorted.map((stock, index) => <tr key={stock.symbol} onClick={() => onSelect(stock)}><td><span className="mm-rank">{index + 1}</span></td><td><button type="button" className="mm-symbol-button" onClick={event => { event.stopPropagation(); onSelect(stock); }}>{stock.symbol}<small>{stock.industry}</small><em>{stock.isLive ? 'LIVE · ' : ''}{stock.marketCap}</em></button></td><td><strong className={(stock.score ?? 0) >= 90 ? 'positive' : 'accent-text'}>{stock.score ?? '—'}</strong></td><td><span className={`mm-signal ${stock.signal.toLowerCase().replace(' ', '-')}`}>{stock.signal}</span></td><td>{formatRupee(stock.price)}</td><td className={toneFor(stock.change)}>{formatPercent(stock.change)}</td><td>{stock.marketCapCr ? `₹${formatNumber(stock.marketCapCr, 0)} Cr` : '—'}</td><td>{formatRupee(stock.high52)}</td><td>{formatRupee(stock.low52)}</td><td className="mm-range-cell"><div><span>ATH {formatRupee(stock.allTimeHigh)}</span><small>{formatDistanceBelowHigh(stock.price, stock.allTimeHigh)}</small></div><div><span>ATL {formatRupee(stock.allTimeLow)}</span><small>{formatDistanceAboveLow(stock.price, stock.allTimeLow)}</small></div></td><td>{stock.pe === null ? '—' : `${formatNumber(stock.pe, 1)}x`}</td><td><span className={valuationClass(valuationStatusFor(stock))}>{prettyValuationStatus(valuationStatusFor(stock))}</span></td><td>{stock.roe === null ? '—' : `${formatNumber(stock.roe, 1)}%`}</td><td>{formatNumber(stock.rsi, 1)}</td><td>{formatNumber(stock.adx, 1)}</td><td>{stock.actualVolume !== null && stock.actualVolume !== undefined ? formatNumber(stock.actualVolume, 0) : `${formatNumber(stock.volume, 1)}x`}</td><td><span className="mm-trend">💪↑ {stock.trend}</span></td><td><div className="mm-tag-list">{stock.strategies.slice(0, 3).map(strategy => <span key={strategy}>{strategy}</span>)}</div></td><td><small>SL: {stock.stopLoss === null || stock.stopLoss === undefined ? '—' : `₹${formatNumber(stock.stopLoss)}`}<br />T1: {stock.target === null || stock.target === undefined ? '—' : `₹${formatNumber(stock.target)}`}</small></td><td>{stock.target === null || stock.target === undefined ? '—' : `₹${formatNumber(stock.target)}`}</td></tr>)}</tbody></table>{rows.length === 0 && <div className="mm-empty-state">No stocks match these filters.</div>}</div>;
 }
 
 function UniverseTable({ rows }: { rows: UniverseRow[] }) {
-  return <div className="mm-table-wrap"><table className="mm-stock-table mm-universe-table"><thead><tr><th>#</th><th>Symbol</th><th>Company</th><th>Exchange</th><th>Price</th><th>1D %</th><th>52W High</th><th>52W Low</th><th>ATH / ATL distance</th><th>Instrument</th><th>ISIN</th></tr></thead><tbody>{rows.map((row, index) => { const displayPrice = row.price ?? row.researchPrice; return <tr key={`${row.instrumentKey}-${row.symbol}`}><td><span className="mm-rank">{index + 1}</span></td><td><strong>{row.symbol}</strong>{row.isLive && <small className="positive"> LIVE</small>}{!row.isLive && row.researchPrice !== null && row.researchPrice !== undefined && <small className="mm-muted"> RESEARCH</small>}</td><td>{row.name}</td><td>{row.exchanges.join(' / ')}</td><td>{formatRupee(displayPrice)}</td><td className={toneFor(row.change ?? 0)}>{formatPercent(row.change)}</td><td>{formatRupee(row.high52)}</td><td>{formatRupee(row.low52)}</td><td className="mm-range-cell"><div><span>ATH {formatRupee(row.allTimeHigh)}</span><small>{formatDistanceBelowHigh(displayPrice, row.allTimeHigh)}</small></div><div><span>ATL {formatRupee(row.allTimeLow)}</span><small>{formatDistanceAboveLow(displayPrice, row.allTimeLow)}</small></div></td><td>{row.instrumentType ?? 'EQ'}</td><td className="mm-muted">{row.isin ?? '—'}</td></tr>; })}</tbody></table>{rows.length === 0 && <div className="mm-empty-state">No NSE/BSE instruments match this search.</div>}</div>;
+  return <div className="mm-table-wrap"><table className="mm-stock-table mm-universe-table"><thead><tr><th>#</th><th>Symbol</th><th>Company</th><th>Exchange</th><th>Price</th><th>1D %</th><th>52W High</th><th>52W Low</th><th>ATH / ATL distance</th><th>Valuation</th><th>Instrument</th><th>ISIN</th></tr></thead><tbody>{rows.map((row, index) => { const displayPrice = row.price ?? row.researchPrice; const valuation = valuationStatusFor(row); return <tr key={`${row.instrumentKey}-${row.symbol}`}><td><span className="mm-rank">{index + 1}</span></td><td><strong>{row.symbol}</strong>{row.isLive && <small className="positive"> LIVE</small>}{!row.isLive && row.researchPrice !== null && row.researchPrice !== undefined && <small className="mm-muted"> RESEARCH</small>}</td><td>{row.name}</td><td>{row.exchanges.join(' / ')}</td><td>{formatRupee(displayPrice)}</td><td className={toneFor(row.change ?? 0)}>{formatPercent(row.change)}</td><td>{formatRupee(row.high52)}</td><td>{formatRupee(row.low52)}</td><td className="mm-range-cell"><div><span>ATH {formatRupee(row.allTimeHigh)}</span><small>{formatDistanceBelowHigh(displayPrice, row.allTimeHigh)}</small></div><div><span>ATL {formatRupee(row.allTimeLow)}</span><small>{formatDistanceAboveLow(displayPrice, row.allTimeLow)}</small></div></td><td><span className={valuationClass(valuation)}>{prettyValuationStatus(valuation)}</span></td><td>{row.instrumentType ?? 'EQ'}</td><td className="mm-muted">{row.isin ?? '—'}</td></tr>; })}</tbody></table>{rows.length === 0 && <div className="mm-empty-state">No NSE/BSE instruments match this search.</div>}</div>;
 }
 
 function UniverseView() {
@@ -1052,6 +1095,7 @@ function UniverseView() {
   const [exchanges, setExchanges] = useState<string[]>([]);
   const [liveOnly, setLiveOnly] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
+  const [valuationStatuses, setValuationStatuses] = useState<string[]>([]);
   const [rangeFilters, setRangeFilters] = useState<RangeFilterState>(EMPTY_RANGE_FILTERS);
   const [page, setPage] = useState(1);
   const [payload, setPayload] = useState<UniversePayload | null>(null);
@@ -1079,11 +1123,11 @@ function UniverseView() {
   const onQuery = (value: string) => { setQuery(value); setPage(1); };
   const onExchange = (value: string, checked: boolean) => { setExchanges(current => checked ? [...new Set([...current, value])] : current.filter(item => item !== value)); setPage(1); };
   const visibleRows = payload?.rows.filter(row => !liveOnly || row.isLive) ?? [];
-  const filteredRows = visibleRows.filter(row => matchesRangeFilters(row, rangeFilters));
-  const resetFilters = () => { setExchanges([]); setLiveOnly(false); setRangeFilters(EMPTY_RANGE_FILTERS); setFilterOpen(false); setPage(1); };
+  const filteredRows = visibleRows.filter(row => matchesRangeFilters(row, rangeFilters) && matchesValuationFilter(row, valuationStatuses));
+  const resetFilters = () => { setExchanges([]); setLiveOnly(false); setValuationStatuses([]); setRangeFilters(EMPTY_RANGE_FILTERS); setFilterOpen(false); setPage(1); };
 
   return <>
-     <SectionHeader title="All NSE/BSE Stocks" icon="🧾" description="Full public equity universe · 50 rows per page · 52W and all-time range context when the research feed matches" action={<DirectoryFilterMenu options={[{ label: 'NSE listings', checked: exchanges.includes('NSE'), onChange: checked => onExchange('NSE', checked) }, { label: 'BSE listings', checked: exchanges.includes('BSE'), onChange: checked => onExchange('BSE', checked) }, { label: 'Live quotes only on this page', checked: liveOnly, onChange: checked => setLiveOnly(checked) }]} rangeFilters={rangeFilters} onRangeFiltersChange={setRangeFilters} activeCount={exchanges.length + (liveOnly ? 1 : 0) + rangeFilterCount(rangeFilters)} open={filterOpen} onToggle={() => setFilterOpen(value => !value)} onReset={resetFilters} />} />
+     <SectionHeader title="All NSE/BSE Stocks" icon="🧾" description="Full public equity universe · valuation, 52W and all-time context when the research feed matches" action={<DirectoryFilterMenu options={[{ label: 'NSE listings', checked: exchanges.includes('NSE'), onChange: checked => onExchange('NSE', checked) }, { label: 'BSE listings', checked: exchanges.includes('BSE'), onChange: checked => onExchange('BSE', checked) }, { label: 'Live quotes only on this page', checked: liveOnly, onChange: checked => setLiveOnly(checked) }]} valuationStatuses={valuationStatuses} onValuationStatusesChange={setValuationStatuses} rangeFilters={rangeFilters} onRangeFiltersChange={setRangeFilters} activeCount={valuationStatuses.length + exchanges.length + (liveOnly ? 1 : 0) + rangeFilterCount(rangeFilters)} open={filterOpen} onToggle={() => setFilterOpen(value => !value)} onReset={resetFilters} />} />
     <div className="mm-control-card">
       <div className="mm-control-row"><label>Search symbol or company<input value={query} onChange={event => onQuery(event.target.value)} placeholder="RELIANCE, Tata, HDFC…" /></label></div>
        <div className="mm-control-actions"><button type="button" className="mm-secondary-button" onClick={() => { setQuery(''); resetFilters(); }}>Reset filters</button><span className="mm-filter-count">{filteredRows.length} rows on this page · {payload?.total ?? '—'} matching listings · universe {payload?.universeCount ?? '—'}</span></div>
@@ -1099,8 +1143,12 @@ function UniverseView() {
   </>;
 }
 
-function AllInstrumentsTable({ rows }: { rows: UniverseRow[] }) {
+function LegacyAllInstrumentsTable({ rows }: { rows: UniverseRow[] }) {
   return <div className="mm-table-wrap"><table className="mm-stock-table mm-universe-table mm-instrument-table"><thead><tr><th>#</th><th>Symbol / Contract</th><th>Name</th><th>Exchange</th><th>Segment</th><th>Class</th><th>Type</th><th>Expiry</th><th>Strike</th><th>Lot</th><th>Price</th><th>1D %</th><th>52W High</th><th>52W Low</th><th>ATH / ATL distance</th><th>ISIN</th></tr></thead><tbody>{rows.map((row, index) => { const displayPrice = row.price ?? row.researchPrice; return <tr key={row.instrumentKey}><td><span className="mm-rank">{index + 1}</span></td><td><strong>{row.symbol}</strong>{row.weekly && <small className="mm-muted"> WEEKLY</small>}{row.isLive && <small className="positive"> LIVE</small>}{!row.isLive && row.researchPrice !== null && row.researchPrice !== undefined && <small className="mm-muted"> RESEARCH</small>}<small className="mm-muted">{row.underlyingSymbol ? `Underlying: ${row.underlyingSymbol}` : row.instrumentKey}</small></td><td>{row.name}</td><td>{row.exchange}</td><td>{row.segment ?? '—'}</td><td><span className="mm-instrument-class">{formatInstrumentClass(row.instrumentClass)}</span></td><td>{row.instrumentType ?? '—'}</td><td>{formatExpiry(row.expiryDate ?? row.expiry)}</td><td>{formatNumber(row.strikePrice)}</td><td>{formatNumber(row.lotSize, 0)}</td><td>{formatRupee(displayPrice)}</td><td className={toneFor(row.change ?? 0)}>{formatPercent(row.change)}</td><td>{formatRupee(row.high52)}</td><td>{formatRupee(row.low52)}</td><td className="mm-range-cell"><div><span>ATH {formatRupee(row.allTimeHigh)}</span><small>{formatDistanceBelowHigh(displayPrice, row.allTimeHigh)}</small></div><div><span>ATL {formatRupee(row.allTimeLow)}</span><small>{formatDistanceAboveLow(displayPrice, row.allTimeLow)}</small></div></td><td className="mm-muted">{row.isin ?? '—'}</td></tr>; })}</tbody></table>{rows.length === 0 && <div className="mm-empty-state">No public instruments match these filters.</div>}</div>;
+}
+
+function AllInstrumentsTable({ rows }: { rows: UniverseRow[] }) {
+  return <div className="mm-table-wrap"><table className="mm-stock-table mm-universe-table mm-instrument-table"><thead><tr><th>#</th><th>Symbol / Contract</th><th>Name</th><th>Exchange</th><th>Segment</th><th>Class</th><th>Type</th><th>Expiry</th><th>Strike</th><th>Lot</th><th>Price</th><th>1D %</th><th>52W High</th><th>52W Low</th><th>ATH / ATL distance</th><th>Valuation</th><th>ISIN</th></tr></thead><tbody>{rows.map((row, index) => { const displayPrice = row.price ?? row.researchPrice; const valuation = valuationStatusFor(row); return <tr key={row.instrumentKey}><td><span className="mm-rank">{index + 1}</span></td><td><strong>{row.symbol}</strong>{row.weekly && <small className="mm-muted"> WEEKLY</small>}{row.isLive && <small className="positive"> LIVE</small>}{!row.isLive && row.researchPrice !== null && row.researchPrice !== undefined && <small className="mm-muted"> RESEARCH</small>}<small className="mm-muted">{row.underlyingSymbol ? `Underlying: ${row.underlyingSymbol}` : row.instrumentKey}</small></td><td>{row.name}</td><td>{row.exchange}</td><td>{row.segment ?? '—'}</td><td><span className="mm-instrument-class">{formatInstrumentClass(row.instrumentClass)}</span></td><td>{row.instrumentType ?? '—'}</td><td>{formatExpiry(row.expiryDate ?? row.expiry)}</td><td>{formatNumber(row.strikePrice)}</td><td>{formatNumber(row.lotSize, 0)}</td><td>{formatRupee(displayPrice)}</td><td className={toneFor(row.change ?? 0)}>{formatPercent(row.change)}</td><td>{formatRupee(row.high52)}</td><td>{formatRupee(row.low52)}</td><td className="mm-range-cell"><div><span>ATH {formatRupee(row.allTimeHigh)}</span><small>{formatDistanceBelowHigh(displayPrice, row.allTimeHigh)}</small></div><div><span>ATL {formatRupee(row.allTimeLow)}</span><small>{formatDistanceAboveLow(displayPrice, row.allTimeLow)}</small></div></td><td><span className={valuationClass(valuation)}>{prettyValuationStatus(valuation)}</span></td><td className="mm-muted">{row.isin ?? '—'}</td></tr>; })}</tbody></table>{rows.length === 0 && <div className="mm-empty-state">No public instruments match these filters.</div>}</div>;
 }
 
 function AllInstrumentsView() {
@@ -1108,6 +1156,7 @@ function AllInstrumentsView() {
   const [exchanges, setExchanges] = useState<string[]>([]);
   const [liveOnly, setLiveOnly] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
+  const [valuationStatuses, setValuationStatuses] = useState<string[]>([]);
   const [rangeFilters, setRangeFilters] = useState<RangeFilterState>(EMPTY_RANGE_FILTERS);
   const [segment, setSegment] = useState('all');
   const [category, setCategory] = useState('all');
@@ -1136,16 +1185,16 @@ function AllInstrumentsView() {
 
   const totalPages = Math.max(1, Math.ceil((payload?.total ?? 0) / pageSize));
   const changePage = (next: number) => setPage(Math.min(totalPages, Math.max(1, next)));
-  const reset = () => { setQuery(''); setExchanges([]); setLiveOnly(false); setRangeFilters(EMPTY_RANGE_FILTERS); setFilterOpen(false); setSegment('all'); setCategory('all'); setInstrumentType(''); setPage(1); };
+  const reset = () => { setQuery(''); setExchanges([]); setLiveOnly(false); setValuationStatuses([]); setRangeFilters(EMPTY_RANGE_FILTERS); setFilterOpen(false); setSegment('all'); setCategory('all'); setInstrumentType(''); setPage(1); };
   const updateFilter = (setter: (value: string) => void, value: string) => { setter(value); setPage(1); };
   const segments = payload?.availableSegments ?? ['BCD_FO', 'BSE_EQ', 'BSE_FO', 'BSE_INDEX', 'NCD_FO', 'NSE_COM', 'NSE_EQ', 'NSE_FO', 'NSE_INDEX'];
   const categories = payload?.availableCategories ?? ['bond', 'commodity', 'currency', 'derivative', 'equity', 'etf', 'index', 'mutual_fund', 'other'];
   const visibleRows = payload?.rows.filter(row => !liveOnly || row.isLive) ?? [];
-  const filteredRows = visibleRows.filter(row => matchesRangeFilters(row, rangeFilters));
+  const filteredRows = visibleRows.filter(row => matchesRangeFilters(row, rangeFilters) && matchesValuationFilter(row, valuationStatuses));
   const toggleExchange = (value: string, checked: boolean) => { setExchanges(current => checked ? [...new Set([...current, value])] : current.filter(item => item !== value)); setPage(1); };
 
   return <>
-     <SectionHeader title="All Instruments" icon="🗂️" description="Literal NSE/BSE instrument master · 52W and all-time range context appears for matched equity research rows" action={<DirectoryFilterMenu options={[{ label: 'NSE instruments', checked: exchanges.includes('NSE'), onChange: checked => toggleExchange('NSE', checked) }, { label: 'BSE instruments', checked: exchanges.includes('BSE'), onChange: checked => toggleExchange('BSE', checked) }, { label: 'Live quotes only on this page', checked: liveOnly, onChange: checked => setLiveOnly(checked) }]} rangeFilters={rangeFilters} onRangeFiltersChange={setRangeFilters} activeCount={exchanges.length + (liveOnly ? 1 : 0) + rangeFilterCount(rangeFilters)} open={filterOpen} onToggle={() => setFilterOpen(value => !value)} onReset={reset} />} />
+     <SectionHeader title="All Instruments" icon="🗂️" description="Literal NSE/BSE instrument master · valuation, 52W and all-time context appears for matched equity research rows" action={<DirectoryFilterMenu options={[{ label: 'NSE instruments', checked: exchanges.includes('NSE'), onChange: checked => toggleExchange('NSE', checked) }, { label: 'BSE instruments', checked: exchanges.includes('BSE'), onChange: checked => toggleExchange('BSE', checked) }, { label: 'Live quotes only on this page', checked: liveOnly, onChange: checked => setLiveOnly(checked) }]} valuationStatuses={valuationStatuses} onValuationStatusesChange={setValuationStatuses} rangeFilters={rangeFilters} onRangeFiltersChange={setRangeFilters} activeCount={valuationStatuses.length + exchanges.length + (liveOnly ? 1 : 0) + rangeFilterCount(rangeFilters)} open={filterOpen} onToggle={() => setFilterOpen(value => !value)} onReset={reset} />} />
     <div className="mm-control-card">
       <div className="mm-control-row"><label>Search symbol, name or ISIN<input value={query} onChange={event => updateFilter(setQuery, event.target.value)} placeholder="RELIANCE, NIFTY, ETF, ISIN…" /></label><label>Segment<select value={segment} onChange={event => updateFilter(setSegment, event.target.value)}><option value="all">All segments</option>{segments.map(value => <option key={value} value={value}>{value}</option>)}</select></label></div>
       <div className="mm-control-row"><label>Instrument class<select value={category} onChange={event => updateFilter(setCategory, event.target.value)}><option value="all">All classes</option>{categories.map(value => <option key={value} value={value}>{formatInstrumentClass(value)}</option>)}</select></label><label>Instrument type<input value={instrumentType} onChange={event => updateFilter(setInstrumentType, event.target.value)} placeholder="EQ, FUT, CE, PE…" /></label></div>
