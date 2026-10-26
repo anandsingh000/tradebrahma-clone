@@ -1496,6 +1496,96 @@ function ViewRenderer({ view, stocks, market, onSelect, watchlist, onWatchlistCh
   return <GenericScreener view={view} stocks={stocks} onSelect={onSelect} onRefresh={onRefresh} refreshing={refreshing} />;
 }
 
+const resizedColumnWidths = new Map<string, number>();
+
+function tableResizeGroup(table: HTMLTableElement) {
+  if (table.classList.contains('mm-instrument-table')) return 'instruments';
+  if (table.classList.contains('mm-universe-table')) return 'universe';
+  return 'stocks';
+}
+
+function useResizableTables() {
+  useEffect(() => {
+    const applyWidth = (table: HTMLTableElement, colgroup: HTMLTableColElement, headers: HTMLTableCellElement[], index: number, width: number) => {
+      const safeWidth = Math.max(56, Math.round(width));
+      resizedColumnWidths.set(`${tableResizeGroup(table)}:${index}`, safeWidth);
+      const column = colgroup.children[index] as HTMLTableColElement | undefined;
+      if (column) column.style.width = `${safeWidth}px`;
+      const header = headers[index];
+      if (header) header.style.width = `${safeWidth}px`;
+      table.querySelectorAll('tr').forEach(row => {
+        const cell = row.children[index] as HTMLElement | undefined;
+        if (cell) {
+          cell.style.width = `${safeWidth}px`;
+          cell.style.minWidth = `${safeWidth}px`;
+        }
+      });
+    };
+
+    const setup = () => {
+      document.querySelectorAll<HTMLTableElement>('table.mm-stock-table').forEach(table => {
+        const headers = Array.from(table.querySelectorAll<HTMLTableCellElement>('thead th'));
+        if (!headers.length) return;
+        let colgroup = table.querySelector<HTMLTableColElement>('colgroup.mm-resizable-colgroup');
+        if (!colgroup) {
+          colgroup = document.createElement('colgroup');
+          colgroup.className = 'mm-resizable-colgroup';
+          table.insertBefore(colgroup, table.firstElementChild);
+        }
+        while (colgroup.children.length < headers.length) colgroup.appendChild(document.createElement('col'));
+        while (colgroup.children.length > headers.length) colgroup.lastElementChild?.remove();
+        const group = tableResizeGroup(table);
+
+        headers.forEach((header, index) => {
+          const key = `${group}:${index}`;
+          const currentWidth = resizedColumnWidths.get(key) ?? Math.max(56, header.getBoundingClientRect().width || 100);
+          applyWidth(table, colgroup, headers, index, currentWidth);
+          let handle = Array.from(header.children).find(child => child.classList.contains('mm-column-resizer')) as HTMLSpanElement | undefined;
+          if (!handle) {
+            handle = document.createElement('span');
+            handle.className = 'mm-column-resizer';
+            handle.setAttribute('role', 'separator');
+            handle.setAttribute('aria-orientation', 'vertical');
+            handle.setAttribute('aria-label', `Resize ${header.textContent?.trim() || 'column'} column`);
+            handle.title = 'Drag to resize this column';
+            header.appendChild(handle);
+          }
+          if (handle.dataset.mmResizeBound === 'true') return;
+          handle.dataset.mmResizeBound = 'true';
+          handle.addEventListener('pointerdown', event => {
+            event.preventDefault();
+            event.stopPropagation();
+            const startX = event.clientX;
+            const startWidth = resizedColumnWidths.get(key) ?? Math.max(56, header.getBoundingClientRect().width || 100);
+            const previousCursor = document.body.style.cursor;
+            const previousSelect = document.body.style.userSelect;
+            document.body.style.cursor = 'col-resize';
+            document.body.style.userSelect = 'none';
+            handle?.classList.add('active');
+            const move = (moveEvent: PointerEvent) => applyWidth(table, colgroup!, headers, index, startWidth + moveEvent.clientX - startX);
+            const finish = () => {
+              window.removeEventListener('pointermove', move);
+              window.removeEventListener('pointerup', finish);
+              window.removeEventListener('pointercancel', finish);
+              document.body.style.cursor = previousCursor;
+              document.body.style.userSelect = previousSelect;
+              handle?.classList.remove('active');
+            };
+            window.addEventListener('pointermove', move);
+            window.addEventListener('pointerup', finish);
+            window.addEventListener('pointercancel', finish);
+          });
+        });
+      });
+    };
+
+    setup();
+    const observer = new MutationObserver(setup);
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, []);
+}
+
 function Dashboard({ username, onLogout }: { username: string; onLogout: () => void }) {
   const [view, setView] = useState<ViewId>('sector_screener');
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -1515,6 +1605,7 @@ function Dashboard({ username, onLogout }: { username: string; onLogout: () => v
   const [feedStatus, setFeedStatus] = useState<FeedStatus>('loading');
   const [feedError, setFeedError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  useResizableTables();
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 30_000);
