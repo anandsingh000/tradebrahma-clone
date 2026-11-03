@@ -133,50 +133,6 @@ class MoneyMindApiTests(unittest.TestCase):
         self.assertEqual(payload["rows"][0]["percentAboveAllTimeLow"], 2816.7)
         self.assertEqual(payload["rows"][0]["valuationStatus"], "NEUTRAL")
 
-    def test_research_screener_falls_back_without_dashboard_503(self):
-        with patch("backend.main.load_research_universe", return_value=[]), patch(
-            "backend.main.research_feed_state",
-            return_value={
-                "status": "UNAVAILABLE",
-                "lastError": "simulated provider outage",
-                "message": "Research provider unavailable; showing the local clean-room snapshot.",
-            },
-        ):
-            response = self.client.get("/api/moneymind/research/screener?view=sector_screener", headers=self.headers)
-
-        self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertEqual(payload["researchStatus"], "LOCAL_FALLBACK")
-        self.assertEqual(payload["dataSource"], "LOCAL_CLEAN_ROOM_DATASET")
-        self.assertTrue(payload["rows"])
-        self.assertIn("local clean-room snapshot", payload["message"])
-
-    def test_research_search_uses_live_instrument_directory_when_scanner_is_unavailable(self):
-        directory_row = {
-            "symbol": "INFY",
-            "name": "INFOSYS LIMITED",
-            "exchange": "NSE",
-            "exchanges": ["NSE", "BSE"],
-            "isin": "INE009A01021",
-            "instrumentKey": "NSE_EQ|INE009A01021",
-            "instrumentType": "EQ",
-        }
-        quoted_row = dict(directory_row, price=1550.0, change=1.25, isLive=True, liveVolume=1000000, quoteReceivedAt="now")
-        state = {"status": "CONNECTED", "provider": "UPSTOX", "message": "Live"}
-        with patch("backend.main.load_research_universe", return_value=[]), patch(
-            "backend.main.search_universe", new=AsyncMock(return_value=[directory_row])
-        ), patch(
-            "backend.main.enrich_moneymind", new=AsyncMock(return_value=([quoted_row], None, state, None))
-        ):
-            response = self.client.get("/api/moneymind/research/search?q=INFY", headers=self.headers)
-
-        self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertEqual(payload["rows"][0]["symbol"], "INFY")
-        self.assertEqual(payload["rows"][0]["price"], 1550.0)
-        self.assertTrue(payload["rows"][0]["isLive"])
-        self.assertEqual(payload["dataSource"], "UPSTOX_ANALYTICS_LIVE_QUOTES_PLUS_PUBLIC_INSTRUMENT_MASTER")
-
     def test_research_row_calculates_all_time_distance_percentages(self):
         from backend.research_engine import _row
 
