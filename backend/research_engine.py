@@ -488,18 +488,50 @@ def _fetch_exchange(exchange: str) -> list[dict[str, Any]]:
     raise last_error
 
 
+def _fetch_combined() -> list[dict[str, Any]]:
+    """Fetch NSE and BSE in one scanner request.
+
+    The public scanner rate-limits cloud IPs aggressively. A single bounded
+    request avoids the two-request burst that caused the deployed service to
+    receive HTTP 429 responses while preserving both exchanges.
+    """
+
+    if Query is None or Column is None:
+        return []
+    last_error: Exception | None = None
+    for attempt in range(1, PROVIDER_ATTEMPTS + 1):
+        try:
+            query = Query().set_markets("india").select(*SCANNER_COLUMNS).where(
+                Column("exchange").isin(("NSE", "BSE")),
+            ).order_by("market_cap_basic", ascending=False).limit(MAX_UNIVERSE_ROWS)
+            _, frame = query.get_scanner_data(timeout=PROVIDER_TIMEOUT_SECONDS)
+            return [_row(item) for item in frame.to_dict("records")]
+        except Exception as exc:
+            last_error = exc
+            if attempt < PROVIDER_ATTEMPTS:
+                time.sleep(0.5 * attempt)
+    assert last_error is not None
+    raise last_error
+
+
 def _fetch_sync() -> list[dict[str, Any]]:
     if not AVAILABLE or Query is None or Column is None:
         raise RuntimeError("tradingview-screener is not installed or could not be imported")
-    rows: list[dict[str, Any]] = []
-    errors: list[str] = []
-    for exchange in ("NSE", "BSE"):
-        try:
-            rows.extend(_fetch_exchange(exchange))
-        except Exception as exc:
-            detail = f"{exchange}: {type(exc).__name__}: {str(exc)[:200]}"
-            errors.append(detail)
-            logger.warning("TradingView %s research request failed: %s", exchange, detail)
+    try:
+        rows = _fetch_combined()
+        errors: list[str] = []
+    except Exception as combined_exc:
+        detail = f"combined: {type(combined_exc).__name__}: {str(combined_exc)[:200]}"
+        errors = [detail]
+        logger.warning("TradingView combined research request failed: %s", detail)
+        rows = []
+        for exchange in ("NSE", "BSE"):
+            try:
+                rows.extend(_fetch_exchange(exchange))
+            except Exception as exc:
+                detail = f"{exchange}: {type(exc).__name__}: {str(exc)[:200]}"
+                errors.append(detail)
+                logger.warning("TradingView %s research request failed: %s", exchange, detail)
 
     if not rows:
         raise RuntimeError("; ".join(errors) if errors else "TradingView returned no rows")

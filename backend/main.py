@@ -625,6 +625,8 @@ async def api_moneymind_research_screener(
         if fallback and not all(row.get("dataSource") == "UPSTOX_PUBLIC_INSTRUMENT_MASTER" for row in fallback):
             fallback, _, quote_state, quote_error = await enrich_moneymind(fallback)
         if fallback:
+            has_live_rows = any(row.get("isLive") for row in fallback)
+            has_research_rows = any(row.get("dataSource") != "UPSTOX_PUBLIC_INSTRUMENT_MASTER" for row in fallback)
             payload = {
                 "view": view,
                 "rows": fallback,
@@ -635,13 +637,19 @@ async def api_moneymind_research_screener(
                 "researchStatus": "LOCAL_FALLBACK",
                 "isLive": False,
                 "liveError": quote_error or feed.get("lastError"),
-                "message": feed.get("message") or "Research provider unavailable; showing the local clean-room snapshot.",
+                "message": (
+                    "Live Upstox quotes are shown; verified research provider is temporarily unavailable, so research fields use the local snapshot."
+                    if has_live_rows and has_research_rows
+                    else "Live Upstox quotes and the public NSE/BSE instrument directory are available; verified research fields are unavailable."
+                    if has_live_rows
+                    else feed.get("message") or "Research provider unavailable; showing the local clean-room snapshot."
+                ),
             }
             return mark_moneymind_source(
                 payload,
                 quote_state,
                 quote_error,
-                has_live_data=any(row.get("isLive") for row in fallback),
+                has_live_data=has_live_rows,
             )
         return JSONResponse({"detail": feed.get("message") or "Research provider returned no verified rows."}, status_code=503)
     rows = research_stocks(universe, view=view, query=query, cap=cap, sector=sector, strategy=strategy)
@@ -685,8 +693,14 @@ async def api_moneymind_research_search(q: str = Query("", min_length=2, max_len
             "universeCount": len(fallback),
             "dataSource": "UPSTOX_ANALYTICS_LIVE_QUOTES_PLUS_PUBLIC_INSTRUMENT_MASTER" if any(row.get("isLive") for row in fallback) else "LOCAL_CLEAN_ROOM_DATASET",
             "researchStatus": "LOCAL_FALLBACK",
+            "isLive": any(row.get("isLive") for row in fallback),
             "liveError": quote_error or feed.get("lastError"),
-            "message": feed.get("message") or "Research provider unavailable; showing the public NSE/BSE instrument directory.",
+            "message": (
+                "Live Upstox quotes and the public NSE/BSE instrument directory are available; "
+                "verified research fields are unavailable."
+                if any(row.get("isLive") for row in fallback)
+                else feed.get("message") or "Research provider unavailable; showing the public NSE/BSE instrument directory."
+            ),
         }
     rows = research_stocks(universe, view="analyzer", query=q)[:25]
     if not rows:
@@ -701,7 +715,12 @@ async def api_moneymind_research_search(q: str = Query("", min_length=2, max_len
                 "researchStatus": "UNAVAILABLE",
                 "isLive": any(row.get("isLive") for row in directory_rows),
                 "liveError": quote_error,
-                "message": "No verified research row matched; showing the public NSE/BSE instrument directory.",
+                "message": (
+                    "Live Upstox quote and public NSE/BSE instrument directory result; "
+                    "verified research fields are unavailable."
+                    if any(row.get("isLive") for row in directory_rows)
+                    else "No verified research row matched; showing the public NSE/BSE instrument directory."
+                ),
                 "onlineState": quote_state,
             }
     feed = research_feed_state()
