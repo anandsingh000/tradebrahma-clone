@@ -377,6 +377,63 @@ def mark_moneymind_source(payload: dict, state: dict, error: str | None = None, 
     return payload
 
 
+def directory_row_to_stock(row: dict) -> dict:
+    """Adapt a public instrument row for screener/search fallback rendering.
+
+    The instrument master supplies identity and, when configured, live quote
+    fields. It does not supply research scores, so those fields stay explicitly
+    unavailable instead of being copied from another company.
+    """
+
+    return {
+        "symbol": row.get("symbol"),
+        "name": row.get("name") or row.get("symbol"),
+        "sector": "Unknown",
+        "industry": "Unknown",
+        "marketCap": "Unknown",
+        "score": 0,
+        "signal": "UNAVAILABLE",
+        "price": row.get("price"),
+        "change": row.get("change"),
+        "pe": None,
+        "forwardPe": None,
+        "eps": None,
+        "roe": None,
+        "revenueGrowth": None,
+        "earningsGrowth": None,
+        "rsi": 0,
+        "adx": 0,
+        "volume": 0,
+        "actualVolume": row.get("liveVolume"),
+        "trend": "Unavailable",
+        "strategies": [],
+        "stopLoss": None,
+        "target": None,
+        "high52": row.get("high52"),
+        "low52": row.get("low52"),
+        "isLive": bool(row.get("isLive")),
+        "liveVolume": row.get("liveVolume"),
+        "quoteReceivedAt": row.get("quoteReceivedAt"),
+        "instrumentKey": row.get("instrumentKey"),
+        "dataSource": row.get("dataSource") or "UPSTOX_PUBLIC_INSTRUMENT_MASTER",
+        "researchStatus": "UNAVAILABLE",
+        "fundamentals": unavailable_fundamentals(),
+    }
+
+
+async def fallback_directory_stocks(query: str) -> tuple[list[dict], dict, str | None]:
+    """Find and quote public instruments when TradingView research is blocked."""
+
+    try:
+        directory_rows = await search_universe(query, 50)
+    except ValueError as exc:
+        return [], ensure_server_upstox_token(), str(exc)
+    if not directory_rows:
+        return [], ensure_server_upstox_token(), None
+    quoted, _, state, error = await enrich_moneymind(directory_rows)
+    return [directory_row_to_stock(row) for row in quoted], state, error
+
+
 # These routes intentionally cover only fixed, unauthenticated public resources
 # from the upstream adapter.  No request headers (especially Authorization or
 # cookies) are passed through, and there is no route for scanner execution,
@@ -561,8 +618,14 @@ async def api_moneymind_research_screener(
     if not universe:
         feed = research_feed_state()
         fallback = moneymind_stocks(view=view, query=query, cap=cap, sector=sector, strategy=strategy)
+        quote_state = ensure_server_upstox_token()
+        quote_error: str | None = None
+        if not fallback and query.strip():
+            fallback, quote_state, quote_error = await fallback_directory_stocks(query)
+        if fallback and not all(row.get("dataSource") == "UPSTOX_PUBLIC_INSTRUMENT_MASTER" for row in fallback):
+            fallback, _, quote_state, quote_error = await enrich_moneymind(fallback)
         if fallback:
-            return {
+            payload = {
                 "view": view,
                 "rows": fallback,
                 "count": len(fallback),
@@ -571,9 +634,15 @@ async def api_moneymind_research_screener(
                 "dataSource": "LOCAL_CLEAN_ROOM_DATASET",
                 "researchStatus": "LOCAL_FALLBACK",
                 "isLive": False,
-                "liveError": feed.get("lastError"),
+                "liveError": quote_error or feed.get("lastError"),
                 "message": feed.get("message") or "Research provider unavailable; showing the local clean-room snapshot.",
             }
+            return mark_moneymind_source(
+                payload,
+                quote_state,
+                quote_error,
+                has_live_data=any(row.get("isLive") for row in fallback),
+            )
         return JSONResponse({"detail": feed.get("message") or "Research provider returned no verified rows."}, status_code=503)
     rows = research_stocks(universe, view=view, query=query, cap=cap, sector=sector, strategy=strategy)
     feed = research_feed_state()
@@ -602,16 +671,39 @@ async def api_moneymind_research_search(q: str = Query("", min_length=2, max_len
     if not universe:
         feed = research_feed_state()
         fallback = moneymind_search(q)[:25]
+        directory_fallback, quote_state, quote_error = await fallback_directory_stocks(q)
+        by_symbol = {str(row.get("symbol") or "").upper(): row for row in fallback}
+        for row in directory_fallback:
+            by_symbol.setdefault(str(row.get("symbol") or "").upper(), row)
+        fallback = list(by_symbol.values())[:25]
+        if fallback and any(not row.get("isLive") for row in fallback if row.get("symbol") in by_symbol):
+            fallback, _, quote_state, quote_error = await enrich_moneymind(fallback)
         return {
             "query": q,
             "rows": fallback,
             "count": len(fallback),
             "universeCount": len(fallback),
-            "dataSource": "LOCAL_CLEAN_ROOM_DATASET",
+            "dataSource": "UPSTOX_ANALYTICS_LIVE_QUOTES_PLUS_PUBLIC_INSTRUMENT_MASTER" if any(row.get("isLive") for row in fallback) else "LOCAL_CLEAN_ROOM_DATASET",
             "researchStatus": "LOCAL_FALLBACK",
-            "message": feed.get("message") or "Research provider unavailable; showing the local clean-room snapshot.",
+            "liveError": quote_error or feed.get("lastError"),
+            "message": feed.get("message") or "Research provider unavailable; showing the public NSE/BSE instrument directory.",
         }
     rows = research_stocks(universe, view="analyzer", query=q)[:25]
+    if not rows:
+        directory_rows, quote_state, quote_error = await fallback_directory_stocks(q)
+        if directory_rows:
+            return {
+                "query": q,
+                "rows": directory_rows[:25],
+                "count": min(len(directory_rows), 25),
+                "universeCount": len(directory_rows),
+                "dataSource": "UPSTOX_ANALYTICS_LIVE_QUOTES_PLUS_PUBLIC_INSTRUMENT_MASTER" if any(row.get("isLive") for row in directory_rows) else "UPSTOX_PUBLIC_INSTRUMENT_MASTER",
+                "researchStatus": "UNAVAILABLE",
+                "isLive": any(row.get("isLive") for row in directory_rows),
+                "liveError": quote_error,
+                "message": "No verified research row matched; showing the public NSE/BSE instrument directory.",
+                "onlineState": quote_state,
+            }
     feed = research_feed_state()
     return {
         "query": q,
@@ -636,12 +728,18 @@ async def api_moneymind_agents_scan(force: bool = Query(False)):
 
 @app.get("/api/moneymind/research/stocks/{symbol}")
 async def api_moneymind_research_stock(symbol: str, fresh: bool = Query(False)):
-    if fresh:
+    feed_before = research_feed_state()
+    provider_known_down = feed_before.get("status") == "UNAVAILABLE" and feed_before.get("lastError")
+    if fresh and not provider_known_down:
         await run_scan_now(force=True)
-    try:
-        universe = await load_research_universe()
-    except Exception as exc:
-        return JSONResponse({"detail": f"Research provider unavailable: {exc}"}, status_code=503)
+    feed_after = research_feed_state()
+    if feed_after.get("status") == "UNAVAILABLE" and feed_after.get("lastError"):
+        universe = []
+    else:
+        try:
+            universe = await load_research_universe()
+        except Exception as exc:
+            return JSONResponse({"detail": f"Research provider unavailable: {exc}"}, status_code=503)
     row = find_research_stock(universe, symbol)
     if row is not None:
         analysis = await load_stock_analysis(row)
@@ -655,15 +753,33 @@ async def api_moneymind_research_stock(symbol: str, fresh: bool = Query(False)):
         }
     fallback = moneymind_stock(symbol)
     if fallback is None:
-        return JSONResponse({"detail": "Stock not found"}, status_code=404)
+        try:
+            directory_rows = await search_universe(symbol, 5)
+        except ValueError:
+            directory_rows = []
+        exact = next((row for row in directory_rows if str(row.get("symbol") or "").upper() == symbol.upper()), None)
+        if exact is None:
+            return JSONResponse({"detail": "Stock not found"}, status_code=404)
+        quoted, _, state, error = await enrich_moneymind([exact])
+        return {
+            "stock": directory_row_to_stock(quoted[0]),
+            "lastUpdated": market_snapshot()["lastUpdated"],
+            "dataSource": "UPSTOX_ANALYTICS_LIVE_QUOTES_PLUS_PUBLIC_INSTRUMENT_MASTER" if quoted[0].get("isLive") else "UPSTOX_PUBLIC_INSTRUMENT_MASTER",
+            "researchStatus": "UNAVAILABLE",
+            "isLive": bool(quoted[0].get("isLive")),
+            "liveError": error,
+            "message": "Technical and fundamental research is unavailable for this instrument; live quote identity is shown from the public instrument master.",
+        }
     fallback["fundamentals"] = unavailable_fundamentals()
-    return {
-        "stock": fallback,
+    quoted, _, state, error = await enrich_moneymind([fallback])
+    payload = {
+        "stock": quoted[0],
         "lastUpdated": market_snapshot()["lastUpdated"],
         "dataSource": "LOCAL_CLEAN_ROOM_DATASET",
         "researchStatus": "UNAVAILABLE",
         "isLive": False,
     }
+    return mark_moneymind_source(payload, state, error, has_live_data=bool(quoted[0].get("isLive")))
 
 
 @app.get("/api/moneymind/universe")
