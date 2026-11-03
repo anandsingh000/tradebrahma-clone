@@ -602,6 +602,7 @@ function useMoneyMindScreener(view: ViewId, filters: Record<string, string>, fal
   const [rows, setRows] = useState<Stock[]>(fallbackRows);
   const [status, setStatus] = useState<FeedStatus>('loading');
   const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
   const [lastUpdated, setLastUpdated] = useState('');
   const [dataSource, setDataSource] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
@@ -611,18 +612,21 @@ function useMoneyMindScreener(view: ViewId, filters: Record<string, string>, fal
     const timer = window.setTimeout(() => {
       setStatus('loading');
       setError('');
+      setMessage('');
       void requestMoneyMind<ScreenerPayload>(`/api/moneymind/research/screener?${query}`, controller.signal)
         .then(payload => {
           if (controller.signal.aborted) return;
           setRows(payload.rows);
           setLastUpdated(payload.lastUpdated);
           setDataSource(payload.dataSource);
+          setMessage(payload.message ?? '');
           setStatus('ready');
         })
         .catch(cause => {
           if (controller.signal.aborted) return;
           setRows(fallbackRows);
           setStatus('error');
+          setMessage('');
           setError(cause instanceof Error ? cause.message : 'Screener data unavailable.');
         });
     }, 120);
@@ -630,13 +634,13 @@ function useMoneyMindScreener(view: ViewId, filters: Record<string, string>, fal
   }, [fallbackRows, query, reloadKey]);
 
   const refresh = useCallback(() => setReloadKey(value => value + 1), []);
-  return { rows, status, error, lastUpdated, dataSource, refresh };
+  return { rows, status, error, lastUpdated, dataSource, message, refresh };
 }
 
-function ScreenerStatus({ status, error, lastUpdated, dataSource, onRetry }: { status: FeedStatus; error: string; lastUpdated: string; dataSource: string; onRetry: () => void }) {
+function ScreenerStatus({ status, error, lastUpdated, dataSource, message, onRetry }: { status: FeedStatus; error: string; lastUpdated: string; dataSource: string; message?: string; onRetry: () => void }) {
   if (status === 'loading') return <div className="mm-screener-status loading">◌ Loading screener results from API…</div>;
   if (status === 'error') return <div className="mm-screener-status error">⚠ {error || 'Screener API unavailable; showing last local snapshot.'}<button type="button" onClick={onRetry}>Retry</button></div>;
-  return <div className="mm-screener-status ready">● {dataSource || 'API source'} · Updated {lastUpdated ? new Date(lastUpdated).toLocaleTimeString('en-IN') : 'just now'}</div>;
+  return <div className="mm-screener-status ready">● {dataSource || 'API source'} · Updated {lastUpdated ? new Date(lastUpdated).toLocaleTimeString('en-IN') : 'just now'}{message ? ` · ${message}` : ''}</div>;
 }
 
 function toneFor(value: number): Tone {
@@ -1233,7 +1237,7 @@ function SectorScreener({ stocks, onSelect, onRefresh, refreshing }: { stocks: S
       <div className="mm-control-row"><span className="mm-control-label">Market Cap</span><div className="mm-pill-group">{[['all', 'All Caps'], ['large', 'Large Cap'], ['mid', 'Mid Cap'], ['small', 'Small Cap'], ['micro', 'Micro Cap']].map(([value, label]) => <button type="button" key={value} className={cap === value ? 'active' : ''} onClick={() => setCap(value)}>{label}</button>)}</div></div>
       <div className="mm-control-actions"><button type="button" className="mm-primary-button" onClick={() => setApplied({ sector, strategy, cap })}>▶ Screen Sector</button><button type="button" className="mm-secondary-button" onClick={() => { setApplied({ sector, strategy, cap }); void onRefresh(); }} disabled={refreshing}>↻ {refreshing ? 'Refreshing…' : 'Force Refresh'}</button></div>
     </div>
-      <ScreenerStatus status={screener.status} error={screener.error} lastUpdated={screener.lastUpdated} dataSource={screener.dataSource} onRetry={() => screener.refresh()} />
+      <ScreenerStatus status={screener.status} error={screener.error} lastUpdated={screener.lastUpdated} dataSource={screener.dataSource} message={screener.message} onRetry={() => screener.refresh()} />
       <div className="mm-section-heading-line"><div><h2>{sectorName}</h2><p>{strategy === 'all' ? '🎯 All Strategies' : strategy} · {cap === 'all' ? 'All Caps' : cap}</p></div></div>
       <div className="mm-mini-notice">{rows.length} stocks shown · {screener.rows.length} API rows · high to low · refreshed on demand</div>
     <div className="mm-inline-disclaimer">⚠️ This is auto-generated technical analysis for educational purposes only. NOT investment advice. NOT SEBI registered. Consult a SEBI-registered advisor before trading. Past performance ≠ future results. <button type="button">Full disclaimer</button></div>
@@ -1254,7 +1258,7 @@ function GenericScreener({ view, stocks, onSelect, onRefresh, refreshing }: { vi
 
   return <>
     <SectionHeader title={copy.title} icon={copy.icon} description={copy.description} action={<div className="mm-section-actions"><StockFilterMenu sourceRows={screener.rows} query={query} onQueryChange={setQuery} filters={stockFilters.filters} onFiltersChange={stockFilters.setFilters} activeCount={stockFilters.activeCount} open={stockFilters.open} onToggle={() => stockFilters.setOpen(value => !value)} onReset={() => { setQuery(''); stockFilters.reset(); }} /><button type="button" className="mm-secondary-button" onClick={() => { void refresh(); }} disabled={refreshing || screener.status === 'loading'}>↻ {refreshing || screener.status === 'loading' ? 'Refreshing…' : 'Refresh'}</button></div>} />
-    <ScreenerStatus status={screener.status} error={screener.error} lastUpdated={screener.lastUpdated} dataSource={screener.dataSource} onRetry={() => screener.refresh()} />
+    <ScreenerStatus status={screener.status} error={screener.error} lastUpdated={screener.lastUpdated} dataSource={screener.dataSource} message={screener.message} onRetry={() => screener.refresh()} />
     <div className="mm-filter-summary"><span>{activeCount} stocks shown · {screener.rows.length} API rows · {copy.title} rules</span>{stockFilters.activeCount > 0 && <button type="button" className="mm-secondary-button" onClick={() => { setQuery(''); stockFilters.reset(); }}>Clear filters</button>}</div>
     <div className="mm-stat-row"><StatCard label="Stocks Found" value={activeCount} subtitle="Sorted by score" tone="accent" /><StatCard label="Avg Score" value={`${rows.length ? Math.round(rows.reduce((sum, stock) => sum + stock.score, 0) / rows.length) : 0}/100`} subtitle="Signal strength" tone="blue" /><StatCard label="Bullish" value={rows.filter(row => row.signal.includes('BULL')).length} subtitle="Active signals" tone="green" /><StatCard label="Risk" value="Review" subtitle="Validate independently" tone="amber" /></div>
     <div className="mm-inline-disclaimer">⚠️ Signals are technical readings for research only. They are not recommendations to buy, sell or hold securities.</div>

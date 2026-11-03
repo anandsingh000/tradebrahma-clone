@@ -16,7 +16,8 @@ ENV PYTHONUNBUFFERED=1 \
     ALLOWED_HOSTS=* \
     ALLOWED_ORIGINS=* \
     TRADEBRAHMA_UPSTREAM_BASE=https://tradebrahma.in \
-    TERMINAL_DB_PATH=/data/terminal.sqlite3
+    TERMINAL_DB_PATH=/data/terminal.sqlite3 \
+    RESEARCH_CACHE_PATH=/data/research_cache.json
 
 WORKDIR /app
 COPY requirements.txt ./

@@ -133,6 +133,24 @@ class MoneyMindApiTests(unittest.TestCase):
         self.assertEqual(payload["rows"][0]["percentAboveAllTimeLow"], 2816.7)
         self.assertEqual(payload["rows"][0]["valuationStatus"], "NEUTRAL")
 
+    def test_research_screener_falls_back_without_dashboard_503(self):
+        with patch("backend.main.load_research_universe", return_value=[]), patch(
+            "backend.main.research_feed_state",
+            return_value={
+                "status": "UNAVAILABLE",
+                "lastError": "simulated provider outage",
+                "message": "Research provider unavailable; showing the local clean-room snapshot.",
+            },
+        ):
+            response = self.client.get("/api/moneymind/research/screener?view=sector_screener", headers=self.headers)
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["researchStatus"], "LOCAL_FALLBACK")
+        self.assertEqual(payload["dataSource"], "LOCAL_CLEAN_ROOM_DATASET")
+        self.assertTrue(payload["rows"])
+        self.assertIn("local clean-room snapshot", payload["message"])
+
     def test_research_row_calculates_all_time_distance_percentages(self):
         from backend.research_engine import _row
 

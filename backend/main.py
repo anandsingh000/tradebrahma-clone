@@ -22,7 +22,7 @@ try:
     from .tools import catalog
     from .fundamentals import unavailable_fundamentals
     from .instrument_universe import filter_instruments, filter_universe, load_all_instruments, load_universe, search_universe
-    from .research_engine import find_research_stock, load_research_universe, research_stocks, research_snapshot
+    from .research_engine import find_research_stock, load_research_universe, research_feed_state, research_stocks, research_snapshot
     from .research_agents import public_status as research_agents_status, run_scan_now, start_scan
     from .stock_analyzer import load_stock_analysis
     from .moneymind import MARKET_INDEX_LABELS, apply_live_market_quotes, apply_live_quotes, dashboard_snapshot, market_snapshot, search as moneymind_search, stock as moneymind_stock, stocks as moneymind_stocks, universe_symbols
@@ -38,7 +38,7 @@ except ImportError:  # ``py backend/main.py`` from the project root
     from backend.tools import catalog
     from backend.fundamentals import unavailable_fundamentals
     from backend.instrument_universe import filter_instruments, filter_universe, load_all_instruments, load_universe, search_universe
-    from backend.research_engine import find_research_stock, load_research_universe, research_stocks, research_snapshot
+    from backend.research_engine import find_research_stock, load_research_universe, research_feed_state, research_stocks, research_snapshot
     from backend.research_agents import public_status as research_agents_status, run_scan_now, start_scan
     from backend.stock_analyzer import load_stock_analysis
     from backend.moneymind import MARKET_INDEX_LABELS, apply_live_market_quotes, apply_live_quotes, dashboard_snapshot, market_snapshot, search as moneymind_search, stock as moneymind_stock, stocks as moneymind_stocks, universe_symbols
@@ -559,19 +559,36 @@ async def api_moneymind_research_screener(
     except Exception as exc:
         return JSONResponse({"detail": f"Research provider unavailable: {exc}"}, status_code=503)
     if not universe:
-        return JSONResponse({"detail": "Research provider returned no verified rows."}, status_code=503)
+        feed = research_feed_state()
+        fallback = moneymind_stocks(view=view, query=query, cap=cap, sector=sector, strategy=strategy)
+        if fallback:
+            return {
+                "view": view,
+                "rows": fallback,
+                "count": len(fallback),
+                "universeCount": len(fallback),
+                "lastUpdated": market_snapshot()["lastUpdated"],
+                "dataSource": "LOCAL_CLEAN_ROOM_DATASET",
+                "researchStatus": "LOCAL_FALLBACK",
+                "isLive": False,
+                "liveError": feed.get("lastError"),
+                "message": feed.get("message") or "Research provider unavailable; showing the local clean-room snapshot.",
+            }
+        return JSONResponse({"detail": feed.get("message") or "Research provider returned no verified rows."}, status_code=503)
     rows = research_stocks(universe, view=view, query=query, cap=cap, sector=sector, strategy=strategy)
+    feed = research_feed_state()
+    is_cached = feed.get("status") == "STALE_CACHE"
     payload = {
         "view": view,
         "rows": rows,
         "count": len(rows),
         "universeCount": len(universe),
         "lastUpdated": market_snapshot()["lastUpdated"],
-        "dataSource": "TRADINGVIEW_PUBLIC_SCANNER",
-        "researchStatus": "VERIFIED_PUBLIC_SCANNER_FIELDS",
+        "dataSource": feed.get("source") or "TRADINGVIEW_PUBLIC_SCANNER",
+        "researchStatus": "STALE_VERIFIED_PUBLIC_SCANNER_FIELDS" if is_cached else "VERIFIED_PUBLIC_SCANNER_FIELDS",
         "isLive": False,
-        "liveError": None,
-        "message": "Technical ratings, indicators and public fundamental fields are loaded across the broad NSE research universe.",
+        "liveError": feed.get("lastError"),
+        "message": feed.get("message") or "Technical ratings, indicators and public fundamental fields are loaded across the broad NSE research universe.",
     }
     return payload
 
@@ -582,14 +599,28 @@ async def api_moneymind_research_search(q: str = Query("", min_length=2, max_len
         universe = await load_research_universe()
     except Exception as exc:
         return JSONResponse({"detail": f"Research provider unavailable: {exc}"}, status_code=503)
+    if not universe:
+        feed = research_feed_state()
+        fallback = moneymind_search(q)[:25]
+        return {
+            "query": q,
+            "rows": fallback,
+            "count": len(fallback),
+            "universeCount": len(fallback),
+            "dataSource": "LOCAL_CLEAN_ROOM_DATASET",
+            "researchStatus": "LOCAL_FALLBACK",
+            "message": feed.get("message") or "Research provider unavailable; showing the local clean-room snapshot.",
+        }
     rows = research_stocks(universe, view="analyzer", query=q)[:25]
+    feed = research_feed_state()
     return {
         "query": q,
         "rows": rows,
         "count": len(rows),
         "universeCount": len(universe),
-        "dataSource": "TRADINGVIEW_PUBLIC_SCANNER",
-        "researchStatus": "VERIFIED_PUBLIC_SCANNER_FIELDS",
+        "dataSource": feed.get("source") or "TRADINGVIEW_PUBLIC_SCANNER",
+        "researchStatus": "STALE_VERIFIED_PUBLIC_SCANNER_FIELDS" if feed.get("status") == "STALE_CACHE" else "VERIFIED_PUBLIC_SCANNER_FIELDS",
+        "message": feed.get("message") or "Technical and fundamental fields are loaded from the public TradingView scanner.",
     }
 
 

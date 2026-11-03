@@ -9,8 +9,14 @@ best-effort and cached so a provider outage never turns into fabricated data.
 """
 
 import asyncio
+import json
+import logging
 import math
+import os
+import tempfile
 import time
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 try:
@@ -26,6 +32,24 @@ except Exception:  # pragma: no cover - optional dependency in minimal installs
 
 UNIVERSE_TTL_SECONDS = 10 * 60
 MAX_UNIVERSE_ROWS = 8_000
+
+
+def _positive_int_env(name: str, default: int, minimum: int = 1) -> int:
+    try:
+        return max(minimum, int(os.getenv(name, str(default))))
+    except ValueError:
+        return default
+
+
+PROVIDER_ATTEMPTS = _positive_int_env("RESEARCH_PROVIDER_ATTEMPTS", 2)
+PROVIDER_TIMEOUT_SECONDS = _positive_int_env("RESEARCH_PROVIDER_TIMEOUT_SECONDS", 20, minimum=5)
+RESEARCH_CACHE_PATH = Path(
+    os.getenv(
+        "RESEARCH_CACHE_PATH",
+        str(Path(tempfile.gettempdir()) / "indian_market_terminal_research.json"),
+    )
+)
+logger = logging.getLogger("indian_market_terminal.research")
 
 SCANNER_COLUMNS = [
     "name",
@@ -74,6 +98,60 @@ SCANNER_COLUMNS = [
 
 _cache: tuple[float, list[dict[str, Any]]] | None = None
 _lock = asyncio.Lock()
+_feed_state: dict[str, Any] = {
+    "status": "UNAVAILABLE",
+    "source": "TRADINGVIEW_PUBLIC_SCANNER",
+    "lastUpdated": None,
+    "lastError": None,
+    "message": "Research provider has not returned a verified snapshot yet.",
+}
+
+
+def _utc_timestamp() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _set_feed_state(**values: Any) -> None:
+    _feed_state.update(values)
+
+
+def research_feed_state() -> dict[str, Any]:
+    """Return a public, non-secret health summary for the research feed."""
+
+    return dict(_feed_state)
+
+
+def _read_disk_cache() -> tuple[list[dict[str, Any]], str | None]:
+    try:
+        payload = json.loads(RESEARCH_CACHE_PATH.read_text(encoding="utf-8"))
+        rows = payload.get("rows") if isinstance(payload, dict) else None
+        saved_at = payload.get("savedAt") if isinstance(payload, dict) else None
+        if not isinstance(rows, list) or not rows:
+            return [], None
+        valid_rows = [row for row in rows[:MAX_UNIVERSE_ROWS] if isinstance(row, dict)]
+        return valid_rows, saved_at if isinstance(saved_at, str) else None
+    except (OSError, ValueError, TypeError):
+        return [], None
+
+
+def _write_disk_cache(rows: list[dict[str, Any]]) -> str | None:
+    saved_at = _utc_timestamp()
+    temporary = RESEARCH_CACHE_PATH.with_suffix(f"{RESEARCH_CACHE_PATH.suffix}.tmp")
+    try:
+        RESEARCH_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        temporary.write_text(
+            json.dumps({"savedAt": saved_at, "rows": rows}, separators=(",", ":")),
+            encoding="utf-8",
+        )
+        temporary.replace(RESEARCH_CACHE_PATH)
+        return saved_at
+    except (OSError, TypeError, ValueError) as exc:
+        logger.warning("Could not persist research cache at %s: %s", RESEARCH_CACHE_PATH, exc)
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return None
 
 
 def _clean(value: object) -> object:
@@ -391,16 +469,40 @@ def _strategies(values: dict[str, Any], trend: str, rating: float | None) -> lis
     return list(dict.fromkeys(strategies))
 
 
+def _fetch_exchange(exchange: str) -> list[dict[str, Any]]:
+    if Query is None or Column is None:
+        return []
+    last_error: Exception | None = None
+    for attempt in range(1, PROVIDER_ATTEMPTS + 1):
+        try:
+            query = Query().set_markets("india").select(*SCANNER_COLUMNS).where(
+                Column("exchange") == exchange,
+            ).order_by("market_cap_basic", ascending=False).limit(MAX_UNIVERSE_ROWS)
+            _, frame = query.get_scanner_data(timeout=PROVIDER_TIMEOUT_SECONDS)
+            return [_row(item) for item in frame.to_dict("records")]
+        except Exception as exc:  # provider/network errors must not abort the other exchange
+            last_error = exc
+            if attempt < PROVIDER_ATTEMPTS:
+                time.sleep(0.5 * attempt)
+    assert last_error is not None
+    raise last_error
+
+
 def _fetch_sync() -> list[dict[str, Any]]:
     if not AVAILABLE or Query is None or Column is None:
-        return []
+        raise RuntimeError("tradingview-screener is not installed or could not be imported")
     rows: list[dict[str, Any]] = []
+    errors: list[str] = []
     for exchange in ("NSE", "BSE"):
-        query = Query().set_markets("india").select(*SCANNER_COLUMNS).where(
-            Column("exchange") == exchange,
-        ).order_by("market_cap_basic", ascending=False).limit(MAX_UNIVERSE_ROWS)
-        _, frame = query.get_scanner_data()
-        rows.extend(_row(item) for item in frame.to_dict("records"))
+        try:
+            rows.extend(_fetch_exchange(exchange))
+        except Exception as exc:
+            detail = f"{exchange}: {type(exc).__name__}: {str(exc)[:200]}"
+            errors.append(detail)
+            logger.warning("TradingView %s research request failed: %s", exchange, detail)
+
+    if not rows:
+        raise RuntimeError("; ".join(errors) if errors else "TradingView returned no rows")
 
     # Keep one research row per symbol where the public scanner exposes the
     # same company on both exchanges; prefer the NSE listing for quote/search
@@ -413,7 +515,10 @@ def _fetch_sync() -> list[dict[str, Any]]:
         current = merged.get(symbol)
         if current is None or (current.get("listingExchange") != "NSE" and row.get("listingExchange") == "NSE"):
             merged[symbol] = row
-    return sorted(merged.values(), key=lambda row: (-(row.get("marketCapCr") or 0), row["symbol"]))
+    result = sorted(merged.values(), key=lambda row: (-(row.get("marketCapCr") or 0), row["symbol"]))
+    if errors:
+        logger.warning("Research feed is partial; successful rows=%s, failures=%s", len(result), "; ".join(errors))
+    return result
 
 
 async def load_research_universe(*, force: bool = False) -> list[dict[str, Any]]:
@@ -427,10 +532,46 @@ async def load_research_universe(*, force: bool = False) -> list[dict[str, Any]]
             return _cache[1]
         try:
             rows = await asyncio.to_thread(_fetch_sync)
-        except Exception:
-            rows = _cache[1] if _cache else []
+        except Exception as exc:
+            rows = []
+            error = f"{type(exc).__name__}: {str(exc)[:240]}"
+            logger.warning("Research provider unavailable: %s", error)
+        else:
+            error = None
         if rows:
             _cache = (time.monotonic() + UNIVERSE_TTL_SECONDS, rows)
+            saved_at = _write_disk_cache(rows) or _utc_timestamp()
+            _set_feed_state(
+                status="LIVE",
+                source="TRADINGVIEW_PUBLIC_SCANNER",
+                lastUpdated=saved_at,
+                lastError=None,
+                message="Technical and fundamental fields are loaded from the public TradingView scanner.",
+            )
+            return rows
+
+        disk_rows, saved_at = _read_disk_cache()
+        if _cache is not None:
+            disk_rows = _cache[1]
+            saved_at = _feed_state.get("lastUpdated")
+        if disk_rows:
+            _cache = (time.monotonic() + UNIVERSE_TTL_SECONDS, disk_rows)
+            _set_feed_state(
+                status="STALE_CACHE",
+                source="TRADINGVIEW_PUBLIC_SCANNER_CACHE",
+                lastUpdated=saved_at,
+                lastError=error,
+                message="The public research provider is temporarily unavailable; showing the last verified snapshot.",
+            )
+            return disk_rows
+
+        _set_feed_state(
+            status="UNAVAILABLE",
+            source="TRADINGVIEW_PUBLIC_SCANNER",
+            lastUpdated=None,
+            lastError=error,
+            message="The public research provider is temporarily unavailable; showing the local clean-room snapshot.",
+        )
         return rows
 
 
@@ -639,3 +780,10 @@ def research_snapshot(rows: list[dict[str, Any]]) -> dict[str, Any]:
 def clear_cache() -> None:
     global _cache
     _cache = None
+    _set_feed_state(
+        status="UNAVAILABLE",
+        source="TRADINGVIEW_PUBLIC_SCANNER",
+        lastUpdated=None,
+        lastError=None,
+        message="Research provider has not returned a verified snapshot yet.",
+    )

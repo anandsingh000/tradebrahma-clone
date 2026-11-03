@@ -96,6 +96,14 @@ replace the wildcard `ALLOWED_HOSTS` and `ALLOWED_ORIGINS` values in Render
 with the exact host/origin once the domain is known, for example
 `clone.example.com` and `https://clone.example.com`.
 
+The research feed retries NSE and BSE requests independently and stores the last
+verified TradingView snapshot at `RESEARCH_CACHE_PATH`. If the public provider is
+temporarily unavailable, the app serves that verified cache; on a first-ever
+startup it serves the clearly-labelled local clean-room snapshot instead of
+returning a dashboard-wide `503`. On Oracle or another VM, set this variable to a
+directory on persistent storage (for example `/data/research_cache.json`) so the
+verified cache survives restarts and provider outages.
+
 ### Any Docker host
 
 ```powershell
