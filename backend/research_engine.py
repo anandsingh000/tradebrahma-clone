@@ -43,6 +43,7 @@ def _positive_int_env(name: str, default: int, minimum: int = 1) -> int:
 
 PROVIDER_ATTEMPTS = _positive_int_env("RESEARCH_PROVIDER_ATTEMPTS", 2)
 PROVIDER_TIMEOUT_SECONDS = _positive_int_env("RESEARCH_PROVIDER_TIMEOUT_SECONDS", 20, minimum=5)
+PROVIDER_FAILURE_COOLDOWN_SECONDS = _positive_int_env("RESEARCH_PROVIDER_FAILURE_COOLDOWN_SECONDS", 300)
 RESEARCH_CACHE_PATH = Path(
     os.getenv(
         "RESEARCH_CACHE_PATH",
@@ -105,6 +106,7 @@ _feed_state: dict[str, Any] = {
     "lastError": None,
     "message": "Research provider has not returned a verified snapshot yet.",
 }
+_provider_retry_after = 0.0
 
 
 def _utc_timestamp() -> str:
@@ -554,23 +556,43 @@ def _fetch_sync() -> list[dict[str, Any]]:
 
 
 async def load_research_universe(*, force: bool = False) -> list[dict[str, Any]]:
-    global _cache
+    global _cache, _provider_retry_after
     now = time.monotonic()
     if _cache is not None and not force and _cache[0] > now:
         return _cache[1]
+    if not force and _provider_retry_after > now:
+        disk_rows, saved_at = _read_disk_cache()
+        if _cache is not None:
+            disk_rows = _cache[1]
+            saved_at = _feed_state.get("lastUpdated")
+        if disk_rows:
+            _cache = (time.monotonic() + UNIVERSE_TTL_SECONDS, disk_rows)
+            _set_feed_state(
+                status="STALE_CACHE",
+                source="TRADINGVIEW_PUBLIC_SCANNER_CACHE",
+                lastUpdated=saved_at,
+                lastError=_feed_state.get("lastError"),
+                message="The public research provider is temporarily unavailable; showing the last verified snapshot.",
+            )
+            return disk_rows
+        return []
     async with _lock:
         now = time.monotonic()
         if _cache is not None and not force and _cache[0] > now:
             return _cache[1]
+        if not force and _provider_retry_after > now:
+            return []
         try:
             rows = await asyncio.to_thread(_fetch_sync)
         except Exception as exc:
             rows = []
             error = f"{type(exc).__name__}: {str(exc)[:240]}"
+            _provider_retry_after = time.monotonic() + PROVIDER_FAILURE_COOLDOWN_SECONDS
             logger.warning("Research provider unavailable: %s", error)
         else:
             error = None
         if rows:
+            _provider_retry_after = 0.0
             _cache = (time.monotonic() + UNIVERSE_TTL_SECONDS, rows)
             saved_at = _write_disk_cache(rows) or _utc_timestamp()
             _set_feed_state(
@@ -810,8 +832,9 @@ def research_snapshot(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def clear_cache() -> None:
-    global _cache
+    global _cache, _provider_retry_after
     _cache = None
+    _provider_retry_after = 0.0
     _set_feed_state(
         status="UNAVAILABLE",
         source="TRADINGVIEW_PUBLIC_SCANNER",

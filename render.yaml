@@ -20,5 +20,7 @@ services:
         value: "2"
       - key: RESEARCH_PROVIDER_TIMEOUT_SECONDS
         value: "20"
+      - key: RESEARCH_PROVIDER_FAILURE_COOLDOWN_SECONDS
+        value: "300"
       - key: UPSTOX_ANALYTICS_TOKEN
         sync: false
