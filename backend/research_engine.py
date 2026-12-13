@@ -13,15 +13,7 @@ import math
 import time
 from typing import Any
 
-try:
-    from tradingview_screener.column import Column
-    from tradingview_screener.query import Query
-
-    AVAILABLE = True
-except Exception:  # pragma: no cover - optional dependency in minimal installs
-    Column = None  # type: ignore[assignment]
-    Query = None  # type: ignore[assignment]
-    AVAILABLE = False
+import httpx
 
 
 UNIVERSE_TTL_SECONDS = 10 * 60
