@@ -384,28 +384,69 @@ def _strategies(values: dict[str, Any], trend: str, rating: float | None) -> lis
 
 
 def _fetch_sync() -> list[dict[str, Any]]:
-    if not AVAILABLE or Query is None or Column is None:
-        return []
     rows: list[dict[str, Any]] = []
-    for exchange in ("NSE", "BSE"):
-        query = Query().set_markets("india").select(*SCANNER_COLUMNS).where(
-            Column("exchange") == exchange,
-        ).order_by("market_cap_basic", ascending=False).limit(MAX_UNIVERSE_ROWS)
-        _, frame = query.get_scanner_data()
-        rows.extend(_row(item) for item in frame.to_dict("records"))
+    headers = {
+        "User-Agent": "Mozilla/5.0",
+        "Origin": "https://www.tradingview.com",
+        "Referer": "https://www.tradingview.com/",
+    }
 
-    # Keep one research row per symbol where the public scanner exposes the
-    # same company on both exchanges; prefer the NSE listing for quote/search
-    # compatibility, while retaining the listing exchange in the row.
+    for exchange in ("NSE", "BSE"):
+        payload = {
+            "markets": ["india"],
+            "symbols": {"query": {"types": []}, "tickers": []},
+            "options": {"lang": "en"},
+            "columns": SCANNER_COLUMNS,
+            "filter": [
+                {"left": "exchange", "operation": "equal", "right": exchange}
+            ],
+            "sort": {
+                "sortBy": "market_cap_basic",
+                "sortOrder": "desc",
+                "nullsFirst": False,
+            },
+            "range": [0, MAX_UNIVERSE_ROWS],
+        }
+
+        response = httpx.post(
+            "https://scanner.tradingview.com/india/scan",
+            json=payload,
+            headers=headers,
+            timeout=25,
+        )
+        response.raise_for_status()
+        body = response.json()
+
+        if not isinstance(body, dict) or not isinstance(body.get("data"), list):
+            raise ValueError(f"Invalid TradingView response for {exchange}")
+
+        for item in body["data"]:
+            ticker = item.get("s")
+            values = item.get("d")
+            if not isinstance(ticker, str) or not isinstance(values, list):
+                continue
+
+            raw = {"ticker": ticker}
+            raw.update(zip(SCANNER_COLUMNS, values))
+            rows.append(_row(raw))
+
     merged: dict[str, dict[str, Any]] = {}
     for row in rows:
         symbol = str(row.get("symbol") or "").upper()
         if not symbol or "." in symbol:
             continue
+
         current = merged.get(symbol)
-        if current is None or (current.get("listingExchange") != "NSE" and row.get("listingExchange") == "NSE"):
+        if current is None or (
+            current.get("listingExchange") != "NSE"
+            and row.get("listingExchange") == "NSE"
+        ):
             merged[symbol] = row
-    return sorted(merged.values(), key=lambda row: (-(row.get("marketCapCr") or 0), row["symbol"]))
+
+    return sorted(
+        merged.values(),
+        key=lambda row: (-(row.get("marketCapCr") or 0), row["symbol"]),
+    )
 
 
 async def load_research_universe(*, force: bool = False) -> list[dict[str, Any]]:
